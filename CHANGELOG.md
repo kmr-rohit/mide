@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-03)
 
 * **Language support you can work with.** Code completion, hover documentation, go to symbol (⌘R), find references (⇧F12), rename (F2) and a list of all problems (⇧⌘M). Documents are synced incrementally, progress reports no longer flood the status bar, and `[language_server.NAME]` in `config.toml` picks a different server.
 * **Views.** Zoom (⌘+ ⌘- ⌘0), soft wrap (⌥Z), code folding (⌥⌘[ ⌥⌘]), a minimap and split panes (⌥⌘\).

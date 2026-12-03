@@ -5,7 +5,7 @@ Owner: **me** = the maintainer (needs accounts, a Mac, or a decision), **claude*
 
 Last updated: 2026-12-03
 
-## Now: 0.4.0, built on branch `release-0.4.0`, not pushed or tagged
+## Now: 0.4.0 released 2026-12-03
 
 - [x] Zoom (⌘+ ⌘- ⌘0).
 - [x] Type errors after save: confirmed against rust-analyzer (ignored test `rust_analyzer_reports_a_type_error_after_save`).
@@ -17,7 +17,9 @@ Last updated: 2026-12-03
 - [~] **Manual pass in the app** (owner: me). Checked on screen: soft wrap, folding, zoom, minimap, split panes, completion, accept with Tab, hover.
       **Not yet tried on screen:** go to symbol, references, rename, problems list, custom server, mouse hover, minimap dragging, clicking between panes,
       every git palette command, terminal search, ⌘-click links, terminal split, send diff, folding marker with git changes, IME input in wrapped text.
-- [ ] Release: bump to 0.4.0, date the changelog, merge to `main`, push, tag `v0.4.0` (claude, once the manual pass is done).
+- [~] Release: bumped, dated, merged to `main`, tagged `v0.4.0`; verify the published release.
+- [ ] Next (0.5.0, proposed): git in the left sidebar (changes and commit box above a compact graph, toolbar icons, diffs as tabs).
+- [ ] Dock shows two mide icons when opening a new window: not reproduced; need a screenshot or `ps` output. Old copies under `target/` are also registered as apps.
 
 Owner-only, in parallel, not blocking 0.4.0:
 

@@ -3,16 +3,25 @@
 Working list for mide. Update it as things move. `[x]` done, `[~]` in progress or waiting on someone, `[ ]` not started.
 Owner: **me** = the maintainer (needs accounts, a Mac, or a decision), **claude** = can be done in a Claude Code session.
 
-Last updated: 2026-11-24
+Last updated: 2026-12-03
 
-## Now
+## Now: plan for 0.4.0 ("language support you can work with")
+
+Proposed, not started. In order:
+
+1. [ ] Type errors after save: reproduce on this repo, fix if the client is at fault, make the docs match (claude).
+2. [ ] Throttle language server progress repaints (claude).
+3. [ ] Completion popup: trigger, filter, keys, accept, with tests for the logic (claude; me to try it in the app).
+4. [ ] Hover documentation (claude).
+5. [ ] Incremental document sync (claude).
+6. [ ] README shows the demo video; update the roadmap, guide and performance notes; update GitHub Actions that warn about Node 20 (claude).
+7. [ ] Manual pass in the app, then tag v0.4.0 (me and claude).
+
+Owner-only, in parallel, not blocking 0.4.0:
 
 - [~] **Notarize the installer** (owner: me). Needs a paid Apple Developer account: Developer ID Application and Installer
       certificates, an app-specific password, then the repository secrets listed in `docs/notes/RELEASING.md`.
       Once the secrets exist, the Release workflow signs and notarizes the `.pkg` and `.dmg` by itself.
-- [ ] **Confirm CI is green** on `3e4d9d3` (owner: me). It was queued for a macOS runner; local clippy, tests, license and site checks pass.
-- [ ] **Commit and push the current batch** (owner: me): DMG script, cask script, release workflow change, README comparison,
-      roadmap rewrite, `TASKS.md`. Nothing here is committed yet.
 
 ## Reach (from the editor comparison)
 
@@ -69,4 +78,4 @@ Announce
 - [ ] Run the Find bar changes through a manual pass on a real file with the bar open and a big file open
       (done once for the happy path; edit-while-searching on a 1M-line file not yet tried).
 - [ ] Add the new "match at the end" benchmarks to `docs/notes/PERFORMANCE.md` if it lists benchmarks by name.
-- [ ] The `release.yml` Publish step now uploads `dist/*.dmg` and `dist/*.rb`; check the release page after the next tag.
+- [x] The release page for v0.3.0 has the `.dmg` and `mide.rb`.

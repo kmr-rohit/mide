@@ -20,6 +20,21 @@ use gpui::SharedString;
 pub const DEFAULT_FAMILY: &str = "Monaco";
 pub const DEFAULT_SIZE: f32 = 12.0;
 
+/// Zooming stops at these point sizes.
+pub const MIN_SIZE: f32 = 7.0;
+pub const MAX_SIZE: f32 = 48.0;
+
+/// `size` zoomed by `zoom` points, kept readable.
+pub fn zoomed(size: f32, zoom: f32) -> f32 {
+    (size + zoom).clamp(MIN_SIZE, MAX_SIZE)
+}
+
+/// The zoom after pressing zoom in (`+1.0`) or out (`-1.0`). Does not build up past the limits,
+/// so one press in the other direction always has an effect.
+pub fn step_zoom(base: f32, zoom: f32, step: f32) -> f32 {
+    zoomed(base, zoom + step) - base
+}
+
 /// Tried in order when the requested family isn't installed.
 const FALLBACKS: &[&str] = &["Monaco", "Menlo", "SF Mono", "Courier New"];
 
@@ -110,6 +125,22 @@ mod tests {
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn zoom_steps_stop_at_the_limits_without_building_up() {
+        assert_eq!(zoomed(12.0, 2.0), 14.0);
+        assert_eq!(step_zoom(12.0, 0.0, 1.0), 1.0);
+        let mut z = 0.0;
+        for _ in 0..100 {
+            z = step_zoom(12.0, z, 1.0);
+        }
+        assert_eq!(zoomed(12.0, z), MAX_SIZE);
+        assert_eq!(zoomed(12.0, step_zoom(12.0, z, -1.0)), MAX_SIZE - 1.0);
+        for _ in 0..100 {
+            z = step_zoom(12.0, z, -1.0);
+        }
+        assert_eq!(zoomed(12.0, z), MIN_SIZE);
     }
 
     #[test]

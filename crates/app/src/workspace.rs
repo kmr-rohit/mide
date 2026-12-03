@@ -38,7 +38,7 @@ use crate::search_view::{SearchEvent, SearchView};
 
 actions!(
     workspace,
-    [Save, SaveAs, NewFile, FindInFiles, NewWindow, OpenFolderInNewWindow, SendSelectionToTerminal, SendPathToTerminal, StageHunk, RevertHunk, NextChange, PrevChange, GoToDefinition, NextProblem, PrevProblem, CloseTab, NextTab, PrevTab, Quit, ToggleGit, OpenFolder, QuickOpen, CommandPalette, ToggleTerminal, NewTerminal, ToggleSidebar, CloseFolder, ToggleTheme, GotoLine]
+    [Save, SaveAs, NewFile, FindInFiles, NewWindow, OpenFolderInNewWindow, SendSelectionToTerminal, SendPathToTerminal, StageHunk, RevertHunk, NextChange, PrevChange, GoToDefinition, NextProblem, PrevProblem, CloseTab, NextTab, PrevTab, Quit, ToggleGit, OpenFolder, QuickOpen, CommandPalette, ToggleTerminal, NewTerminal, ToggleSidebar, CloseFolder, ToggleTheme, GotoLine, ZoomIn, ZoomOut, ZoomReset]
 );
 
 /// Payload for dragging the terminal panel by its header to another dock.
@@ -1998,9 +1998,9 @@ impl Workspace {
         let wanted = self.config.editor_font_family.clone();
         let new = Fonts {
             editor_family: editor.clone().into(),
-            editor_size: self.config.editor_font_size,
+            editor_size: fonts::zoomed(self.config.editor_font_size, self.layout.font_zoom),
             term_family: term.into(),
-            term_size: self.config.terminal_size(),
+            term_size: fonts::zoomed(self.config.terminal_size(), self.layout.font_zoom),
         };
         let changed = fonts::get() != new;
         fonts::set(new);
@@ -2010,6 +2010,19 @@ impl Workspace {
         if changed {
             cx.refresh_windows();
         }
+    }
+
+    /// ⌘+ / ⌘- (`Some(±1)`) and ⌘0 (`None`): change the text size everywhere, and remember it.
+    fn zoom(&mut self, step: Option<f32>, cx: &mut Context<Self>) {
+        let old_line = fonts::line_height();
+        self.layout.font_zoom = step.map_or(0.0, |s| fonts::step_zoom(self.config.editor_font_size, self.layout.font_zoom, s));
+        self.layout.save();
+        self.apply_fonts(cx);
+        let ratio = fonts::line_height() / old_line;
+        for editor in self.tabs.clone() {
+            editor.update(cx, |ed, cx| ed.rescale(ratio, cx));
+        }
+        self.flash(format!("Font size {} pt", fonts::editor_size()), cx);
     }
 
     /// Open `~/.config/mide/keymap.toml`, creating it from the template first.
@@ -2509,6 +2522,9 @@ impl Workspace {
             cmd("View: Light Theme", "", Command::ThemeLight),
             cmd("View: Dark Theme", "", Command::ThemeDark),
             cmd("View: Toggle Light/Dark Theme", "⌘⌥T", Command::ToggleTheme),
+            cmd("View: Zoom In", "⌘+", Command::ZoomIn),
+            cmd("View: Zoom Out", "⌘-", Command::ZoomOut),
+            cmd("View: Reset Zoom", "⌘0", Command::ZoomReset),
         ];
         for p in &self.config.profiles {
             items.push(Item {
@@ -2616,6 +2632,9 @@ impl Workspace {
                 Command::ThemeLight => self.set_theme(theme::Mode::Light, cx),
                 Command::ThemeDark => self.set_theme(theme::Mode::Dark, cx),
                 Command::ToggleTheme => self.toggle_theme(&ToggleTheme, window, cx),
+                Command::ZoomIn => self.zoom(Some(1.0), cx),
+                Command::ZoomOut => self.zoom(Some(-1.0), cx),
+                Command::ZoomReset => self.zoom(None, cx),
                 Command::TrustFolder => self.trust_folder(window, cx),
                 Command::EditGlobalConfig => self.edit_config(false, window, cx),
                 Command::EditProjectConfig => self.edit_config(true, window, cx),
@@ -3204,6 +3223,9 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::new_terminal))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_theme))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(Some(1.0), cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(Some(-1.0), cx)))
+            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(None, cx)))
             .on_action(cx.listener(|this, _: &GotoLine, window, cx| {
                 if this.active_editor().is_some() {
                     this.open_palette(PaletteKind::GotoLine, window, cx);

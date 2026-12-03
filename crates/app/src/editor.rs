@@ -644,6 +644,13 @@ impl EditorView {
         self.touched(cx);
     }
 
+    /// The line height changed by `ratio` (zoom): keep the same lines in view.
+    pub fn rescale(&mut self, ratio: f32, cx: &mut Context<Self>) {
+        self.scroll_y *= ratio;
+        self.scroll_x *= ratio;
+        cx.notify();
+    }
+
     /// Put the caret at a char offset and scroll it into view.
     pub fn goto_offset(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.marked = None;

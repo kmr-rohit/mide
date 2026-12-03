@@ -49,6 +49,8 @@ pub struct Layout {
     pub terminal_width: f32,
     pub git_locations_width: f32,
     pub git_commits_width: f32,
+    /// Points added to the configured font sizes (⌘+ / ⌘-).
+    pub font_zoom: f32,
 }
 
 impl Default for Layout {
@@ -62,6 +64,7 @@ impl Default for Layout {
             terminal_width: 480.0,
             git_locations_width: 200.0,
             git_commits_width: 380.0,
+            font_zoom: 0.0,
         }
     }
 }
@@ -88,6 +91,7 @@ impl Layout {
         self.terminal_width = clamp(self.terminal_width, TERMINAL_WIDTH_RANGE, d.terminal_width);
         self.git_locations_width = clamp(self.git_locations_width, GIT_PANE_RANGE, d.git_locations_width);
         self.git_commits_width = clamp(self.git_commits_width, GIT_PANE_RANGE, d.git_commits_width);
+        self.font_zoom = clamp(self.font_zoom, (-48.0, 48.0), 0.0);
         self
     }
 

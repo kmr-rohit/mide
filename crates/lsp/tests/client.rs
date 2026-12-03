@@ -202,3 +202,46 @@ fn rust_analyzer_reports_a_type_error_after_save() {
     }
     panic!("no type error after save; saw {seen:?}");
 }
+
+/// Completion, hover, outline, references and rename against the real server.
+#[test]
+#[ignore]
+fn rust_analyzer_answers_the_language_features() {
+    let spec = servers::spec_for("Rust").unwrap();
+    let Some((program, args)) = servers::resolve(&spec) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n").unwrap();
+    let main = root.join("src/main.rs");
+    let text = "/// Adds one.\nfn increment(n: u32) -> u32 { n + 1 }\nfn main() {\n    let a = increment(1);\n    let _ = increment(a);\n    incr\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let client = Client::start(&program, args, &root, &servers::extended_path(), Duration::from_secs(60), |_| {}).unwrap();
+    client.did_open(&main, "rust", text);
+    std::thread::sleep(Duration::from_secs(10));
+    let wait = Duration::from_secs(30);
+
+    let (tx, rx) = mpsc::channel();
+    client.completion(&main, Position { line: 5, character: 8 }, move |r| tx.send(r).unwrap());
+    let items = rx.recv_timeout(wait).unwrap().unwrap();
+    assert!(items.iter().any(|i| i.label.starts_with("increment")), "{:?}", items.iter().take(5).collect::<Vec<_>>());
+
+    let (tx, rx) = mpsc::channel();
+    client.hover(&main, Position { line: 3, character: 14 }, move |r| tx.send(r).unwrap());
+    assert!(rx.recv_timeout(wait).unwrap().unwrap().unwrap_or_default().contains("Adds one"));
+
+    let (tx, rx) = mpsc::channel();
+    client.symbols(&main, move |r| tx.send(r).unwrap());
+    let names: Vec<String> = rx.recv_timeout(wait).unwrap().unwrap().into_iter().map(|s| s.name).collect();
+    assert!(names.contains(&"increment".to_owned()) && names.contains(&"main".to_owned()), "{names:?}");
+
+    let (tx, rx) = mpsc::channel();
+    client.references(&main, Position { line: 1, character: 5 }, move |r| tx.send(r).unwrap());
+    assert_eq!(rx.recv_timeout(wait).unwrap().unwrap().len(), 3);
+
+    let (tx, rx) = mpsc::channel();
+    client.rename(&main, Position { line: 1, character: 5 }, "bump", move |r| tx.send(r).unwrap());
+    let edit = rx.recv_timeout(wait).unwrap().unwrap();
+    assert_eq!(edit.iter().map(|(_, e)| e.len()).sum::<usize>(), 3, "{edit:?}");
+    client.shutdown();
+}

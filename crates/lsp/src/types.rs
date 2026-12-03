@@ -54,6 +54,46 @@ pub struct CompletionItem {
     pub sort_key: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Symbol {
+    pub name: String,
+    /// LSP `SymbolKind` number.
+    pub kind: u32,
+    /// Nesting depth in the outline (0 = top level).
+    pub depth: usize,
+    pub position: Position,
+}
+
+/// What a `SymbolKind` number is called.
+pub fn symbol_kind(kind: u32) -> &'static str {
+    match kind {
+        2 => "module",
+        5 => "class",
+        6 => "method",
+        7 => "property",
+        8 => "field",
+        9 => "constructor",
+        10 => "enum",
+        11 => "interface",
+        12 => "function",
+        13 => "variable",
+        14 => "constant",
+        22 => "member",
+        23 => "struct",
+        26 => "type",
+        _ => "symbol",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextEdit {
+    pub range: Range,
+    pub new_text: String,
+}
+
+/// Edits per file, as a rename returns them.
+pub type WorkspaceEdit = Vec<(PathBuf, Vec<TextEdit>)>;
+
 // ---- file:// URIs --------------------------------------------------------------------------------
 
 pub fn uri_from_path(path: &Path) -> String {
@@ -187,6 +227,58 @@ pub fn parse_hover(v: &Value) -> Option<String> {
     text(v.get("contents")?).filter(|s| !s.trim().is_empty())
 }
 
+/// `textDocument/documentSymbol`: a tree of `DocumentSymbol`s, or flat `SymbolInformation`s.
+pub fn parse_symbols(v: &Value) -> Vec<Symbol> {
+    fn walk(list: &[Value], depth: usize, out: &mut Vec<Symbol>) {
+        for s in list {
+            let Some(name) = s.get("name").and_then(Value::as_str) else { continue };
+            let r = s.get("selectionRange").or_else(|| s.get("range")).or_else(|| s.get("location").and_then(|l| l.get("range")));
+            let Some(r) = r else { continue };
+            out.push(Symbol { name: name.to_owned(), kind: u32_at(s, "kind"), depth, position: range(r).start });
+            if let Some(children) = s.get("children").and_then(Value::as_array) {
+                if depth < 32 {
+                    walk(children, depth + 1, out);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(a) = v.as_array() {
+        walk(a, 0, &mut out);
+    }
+    out
+}
+
+/// A `WorkspaceEdit` in either shape (`changes` or `documentChanges`). File creations and
+/// renames are not supported: they give an error rather than a half-applied rename.
+pub fn parse_workspace_edit(v: &Value) -> Result<WorkspaceEdit, String> {
+    let edits = |a: &Value| -> Vec<TextEdit> {
+        a.as_array()
+            .map(|l| {
+                l.iter()
+                    .filter_map(|e| Some(TextEdit { range: range(e.get("range")?), new_text: e.get("newText")?.as_str()?.to_owned() }))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut out = WorkspaceEdit::new();
+    if let Some(docs) = v.get("documentChanges").and_then(Value::as_array) {
+        for d in docs {
+            if d.get("kind").is_some() {
+                return Err("the server wants to create, rename or delete files, which mide does not do yet".into());
+            }
+            let path = d["textDocument"]["uri"].as_str().and_then(path_from_uri).ok_or("an edit without a file")?;
+            out.push((path, edits(&d["edits"])));
+        }
+    } else if let Some(map) = v.get("changes").and_then(Value::as_object) {
+        for (uri, list) in map {
+            out.push((path_from_uri(uri).ok_or("an edit without a file")?, edits(list)));
+        }
+    }
+    out.retain(|(_, e)| !e.is_empty());
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,6 +344,29 @@ mod tests {
         assert_eq!(items[1].insert_text, "len()");
         assert_eq!(items[2].insert_text, "x");
         assert_eq!(parse_completion(&json!([{"label": "a"}])).len(), 1);
+    }
+
+    #[test]
+    fn symbols_read_as_an_outline_or_a_flat_list() {
+        let r = |l: u32| json!({"start": {"line": l, "character": 0}, "end": {"line": l, "character": 1}});
+        let tree = json!([{"name": "S", "kind": 23, "range": r(0), "selectionRange": r(1), "children": [{"name": "f", "kind": 6, "range": r(2), "selectionRange": r(2)}]}]);
+        let s = parse_symbols(&tree);
+        assert_eq!(s.iter().map(|s| (s.name.as_str(), s.depth, s.position.line)).collect::<Vec<_>>(), [("S", 0, 1), ("f", 1, 2)]);
+        assert_eq!(symbol_kind(s[0].kind), "struct");
+        let flat = json!([{"name": "g", "kind": 12, "location": {"uri": "file:///a", "range": r(5)}}]);
+        assert_eq!(parse_symbols(&flat)[0].position.line, 5);
+        assert!(parse_symbols(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn workspace_edits_come_in_two_shapes_and_refuse_file_operations() {
+        let e = json!({"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "newText": "y"});
+        let a = parse_workspace_edit(&json!({"changes": {"file:///a.rs": [e.clone()]}})).unwrap();
+        let b = parse_workspace_edit(&json!({"documentChanges": [{"textDocument": {"uri": "file:///a.rs", "version": 1}, "edits": [e]}]})).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a[0].1[0].new_text, "y");
+        assert!(parse_workspace_edit(&json!({"documentChanges": [{"kind": "rename", "oldUri": "file:///a", "newUri": "file:///b"}]})).is_err());
+        assert!(parse_workspace_edit(&Value::Null).unwrap().is_empty());
     }
 
     #[test]

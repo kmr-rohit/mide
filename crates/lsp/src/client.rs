@@ -102,14 +102,17 @@ impl Client {
             "workspaceFolders": [{"uri": root_uri, "name": name}],
             "capabilities": {
                 "general": {"positionEncodings": ["utf-16"]},
-                "workspace": {"configuration": true, "workspaceFolders": true},
+                "workspace": {"configuration": true, "workspaceFolders": true, "workspaceEdit": {"documentChanges": true}},
                 "window": {"workDoneProgress": true},
                 "textDocument": {
                     "synchronization": {"didSave": true},
                     "publishDiagnostics": {"relatedInformation": false},
                     "completion": {"completionItem": {"snippetSupport": false, "documentationFormat": ["plaintext"]}},
                     "hover": {"contentFormat": ["plaintext", "markdown"]},
-                    "definition": {"linkSupport": true}
+                    "definition": {"linkSupport": true},
+                    "references": {},
+                    "rename": {},
+                    "documentSymbol": {"hierarchicalDocumentSymbolSupport": true}
                 }
             }
         });
@@ -235,6 +238,24 @@ impl Client {
 
     pub fn hover(&self, path: &Path, pos: Position, cb: impl FnOnce(Result<Option<String>, String>) + Send + 'static) {
         self.request("textDocument/hover", Self::at(path, pos), move |r| cb(r.map(|v| types::parse_hover(&v))));
+    }
+
+    pub fn symbols(&self, path: &Path, cb: impl FnOnce(Result<Vec<types::Symbol>, String>) + Send + 'static) {
+        self.request("textDocument/documentSymbol", json!({"textDocument": {"uri": types::uri_from_path(path)}}), move |r| {
+            cb(r.map(|v| types::parse_symbols(&v)))
+        });
+    }
+
+    pub fn references(&self, path: &Path, pos: Position, cb: impl FnOnce(Result<Vec<Location>, String>) + Send + 'static) {
+        let mut params = Self::at(path, pos);
+        params["context"] = json!({"includeDeclaration": true});
+        self.request("textDocument/references", params, move |r| cb(r.map(|v| types::parse_locations(&v))));
+    }
+
+    pub fn rename(&self, path: &Path, pos: Position, new_name: &str, cb: impl FnOnce(Result<types::WorkspaceEdit, String>) + Send + 'static) {
+        let mut params = Self::at(path, pos);
+        params["newName"] = json!(new_name);
+        self.request("textDocument/rename", params, move |r| cb(r.and_then(|v| types::parse_workspace_edit(&v))));
     }
 
     /// Ask the server to stop, wait briefly, then make sure the process is gone.

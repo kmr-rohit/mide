@@ -17,4 +17,4 @@ pub mod sync;
 pub mod types;
 
 pub use client::{Client, Event};
-pub use types::{CompletionItem, Diagnostic, Location, Range, Severity};
+pub use types::{CompletionItem, Diagnostic, Location, Range, Severity, Symbol, TextEdit, WorkspaceEdit};

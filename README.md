@@ -22,10 +22,14 @@
 * **An editor that stays out of the way.** A rope-backed buffer, multi-cursor editing, regex find and replace, the common line commands, and Sublime-style shortcuts. Syntax colors come from Sublime syntax definitions.
 * **Git without leaving the window.** A commit graph, side-by-side diffs, and staging, commit, push, pull, branches and stash, using your own `git`, credentials and hooks.
 * **Terminals that dock anywhere.** Real sessions for your shell, Claude Code and GitHub Copilot, in a panel you can drag to the bottom, left or right.
-* **Language servers.** Errors and warnings as you type, go to definition with `F12` or `⌘`-click, using the server you already have installed (rust-analyzer, gopls, clangd, typescript-language-server, pyright and more).
+* **Language servers.** Completion, hover docs, errors and warnings, go to definition, references and rename, using the server you already have installed (rust-analyzer, gopls, clangd, typescript-language-server, pyright and more).
 * **Native.** Written in Rust and drawn on the GPU with [GPUI](https://www.gpui.rs/). No web view, no Electron. Light and dark themes, saved layout, a command palette, and go-to-file.
 
 ## A tour
+
+[![Watch the demo: editing, git history and an agent in the terminal](docs/assets/mide-demo-poster.jpg)](https://kmr-rohit.github.io/mide/)
+
+<p align="center"><a href="https://kmr-rohit.github.io/mide/">▶ Watch the demo on the website</a></p>
 
 Every screenshot below is mide working on its own source code.
 
@@ -35,6 +39,7 @@ Every screenshot below is mide working on its own source code.
 
 * **Multi-cursor editing.** `⌘D` adds the next match as another cursor, `⌃⌘G` selects every occurrence, and `⌥`-click adds a cursor where you click.
 * **Find and replace** with case, whole-word and regular-expression options, `$1` captures in replacements, and a chevron that opens the replace row. **Find in files** (`⇧⌘F`) streams results as you type and honors `.gitignore`.
+* **Views:** zoom (`⌘+` / `⌘-`), soft wrap (`⌥Z`), folding (`⌥⌘[`), a minimap, and two files side by side (`⌥⌘\`).
 * **Line commands:** duplicate (`⇧⌘D`), delete (`⌃⇧K`), move (`⌃⌘↑` / `⌃⌘↓`), join (`⌘J`), indent, and toggle comment (`⌘/`).
 * **Go to anything:** files with `⌘P`, lines with `⌃G`, and every command with the palette (`⇧⌘P`).
 * **Safe by default:** files changed on disk are noticed, tabs and caret positions come back after a restart, unsaved text survives a crash, and binary files are refused.
@@ -45,9 +50,9 @@ Every screenshot below is mide working on its own source code.
 
 * mide starts the language server you have installed for the file's language: `rust-analyzer`, `typescript-language-server`, `pyright`, `gopls`, `clangd`, `zls`, `sourcekit-lsp` or `bash-language-server`. If one is missing, it tells you the install command.
 * Errors and warnings appear as **wavy underlines**, with a count in the status bar (click it to jump to the next problem) and the message when the caret is on one.
-* **Go to definition** with `F12` or `⌘`-click. Step through problems with `F8` and `⇧F8`.
+* **Completion** as you type, **documentation** on hover (`⌘I`), **go to definition** (`F12` or `⌘`-click), **references** (`⇧F12`), **symbols** (`⌘R`), **rename** (`F2`) and a list of every problem (`⇧⌘M`).
 * Which problems appear, and when, is up to the server. For Rust, syntax errors show as you type; compiler errors come from `cargo check`, which `rust-analyzer` runs when you save.
-* Not built yet: code completion and hover documentation. Turn the whole feature off with `language_servers = false` in `config.toml`.
+* Name a different server in `config.toml`, or turn the whole feature off with `language_servers = false` in `config.toml`.
 
 ### Git, without leaving the window
 
@@ -55,6 +60,7 @@ Every screenshot below is mide working on its own source code.
 
 * A **commit graph**, side-by-side diffs that wrap long lines, and staging, commit, amend, push, pull, fetch, branches, stash and cherry-pick, using your own `git`, credentials and hooks.
 * In the editor itself: **gutter markers** for added, modified and deleted lines, **Stage Hunk** and **Revert Hunk** from the right-click menu, and the **blame** of the current line in the status bar.
+* From the command palette: **stage selected lines**, **search history**, **rename, delete and rebase** branches, and **resolve conflicts** block by block.
 * Your git identity can follow a **work or personal profile** you switch from the status bar.
 
 ### A native terminal
@@ -63,7 +69,8 @@ Every screenshot below is mide working on its own source code.
 
 * Real terminal sessions on a PTY: your shell, **Claude Code** and **GitHub Copilot** as profiles, or anything you configure.
 * **Dock the panel** at the bottom, left or right by dragging it. Mouse support, scrollback and a proper emulator, not a web view.
-* **Send Selection to Terminal** and **Send File Path** paste into the session without running anything, so you can hand a snippet or `@file` reference to an agent.
+* **Search** the scrollback (`⌘F`), **`⌘`-click** URLs and `file:line` references, and **split** the panel (`⌘\`).
+* **Send Selection**, **Send File Path** and **Send Working Diff** paste into the session without running anything, so you can hand a snippet or `@file` reference to an agent.
 
 ### The command palette
 
@@ -90,11 +97,11 @@ Measured on one Apple Silicon Mac with a release build. Every number is reproduc
 | Native, GPU-drawn (no Electron) | yes | yes | native, own renderer | no (Electron) |
 | Git graph and diffs in the window | yes | git panel | plugins | built in, extensions for more |
 | Terminal and Claude Code / Copilot sessions | yes, as profiles | yes, plus its own agents | no | terminal; Copilot built in |
-| Language server | errors and go to definition; **no completion yet** | yes | via plugins | yes |
+| Language server | completion, hover, errors, definition, references, rename | yes | via plugins | yes |
 | Extensions | **no** | yes | yes | largest ecosystem |
 | Platforms | **macOS only** | macOS, Linux, Windows | all | all |
 
-mide is the better fit if you want a small, fast editor with git and terminals built in, and you can live without language-server features. If you rely on completion, go to definition or extensions today, use one of the others for now. The [roadmap](https://kmr-rohit.github.io/mide/roadmap.html) says what is coming.
+mide is the better fit if you want a small, fast editor with git and terminals built in. If you rely on extensions, a debugger or code actions, use one of the others for now. The [roadmap](https://kmr-rohit.github.io/mide/roadmap.html) says what is coming.
 
 ## Install
 

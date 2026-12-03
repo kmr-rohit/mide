@@ -36,7 +36,7 @@
   </div>
 </header>
 <main id="main">
-<div class="wrap page"><aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#open-it">Open it</a></li><li><a href="#layout">Layout</a></li><li><a href="#toolbar">Toolbar</a></li><li><a href="#committing">Committing</a></li><li><a href="#working-with-a-commit">Working with a commit</a></li><li><a href="#what-it-does-not-do-yet">What it does not do yet</a></li></ul></aside><article class="prose"><h1>Git</h1>
+<div class="wrap page"><aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#open-it">Open it</a></li><li><a href="#layout">Layout</a></li><li><a href="#toolbar">Toolbar</a></li><li><a href="#committing">Committing</a></li><li><a href="#working-with-a-commit">Working with a commit</a></li><li><a href="#more-from-the-command-palette">More from the command palette</a></li><li><a href="#what-it-does-not-do-yet">What it does not do yet</a></li></ul></aside><article class="prose"><h1>Git</h1>
 <p class="lead">History, diffs and the everyday git actions in one window.</p>
 
 <figure class="shot"><a href="assets/shot-git.png" title="Open full size"><img src="assets/shot-git.png" width="1800" height="1131" style="height:auto" alt="The mide git window: branches on the left, the commit graph in the middle, and the working copy's diffs side by side on the right with a commit box above them." loading="lazy"></a><figcaption>The git window on mide's own repository: history, the working copy's diffs and the commit box.</figcaption></figure>
@@ -68,6 +68,15 @@
 
 <h2 id="working-with-a-commit">Working with a commit</h2>
 <p>Select any commit for these actions: <strong>Checkout</strong> (detached), <strong>New Branch</strong> from that commit, <strong>Cherry-pick</strong>, <strong>Revert</strong> and <strong>Copy Hash</strong>. Cherry-pick and revert are not offered for merge commits.</p>
+
+<h2 id="more-from-the-command-palette">More from the command palette</h2>
+<ul>
+  <li><strong>Git: Stage Selected Lines</strong> stages just the changed lines you select.</li>
+  <li><strong>Git: Search History</strong> finds a commit by message, author or date and shows it.</li>
+  <li><strong>Git: Rename Current Branch</strong>, <strong>Delete Branch</strong> (only if merged) and <strong>Force Delete Branch</strong>.</li>
+  <li><strong>Git: Rebase Current Branch onto</strong>, with <strong>Continue</strong>, <strong>Skip</strong> and <strong>Abort Rebase or Merge</strong>.</li>
+  <li><strong>Git: Show Conflicted Files</strong>. In a file, <strong>Conflict: Next</strong> and <strong>Accept Current</strong>, <strong>Incoming</strong> or <strong>Both</strong> resolve each block. Save, stage, then continue.</li>
+</ul>
 
 <h2 id="what-it-does-not-do-yet">What it does not do yet</h2>
 <ul>

@@ -36,7 +36,7 @@
   </div>
 </header>
 <main id="main">
-<div class="wrap page"><aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#open-a-project">Open a project</a></li><li><a href="#go-to-anything">Go to anything</a></li><li><a href="#windows-menus-and-git-in-the-editor">Windows, menus and git in the editor</a></li><li><a href="#files-and-tabs">Files and tabs</a></li><li><a href="#editing">Editing</a></li><li><a href="#selection-and-multiple-cursors">Selection and multiple cursors</a></li><li><a href="#find-and-replace">Find and replace</a></li><li><a href="#language-servers">Language servers</a></li><li><a href="#panels-and-views">Panels and views</a></li><li><a href="#themes">Themes</a></li></ul></aside><article class="prose"><h1>Guide</h1>
+<div class="wrap page"><aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#open-a-project">Open a project</a></li><li><a href="#go-to-anything">Go to anything</a></li><li><a href="#windows-menus-and-git-in-the-editor">Windows, menus and git in the editor</a></li><li><a href="#files-and-tabs">Files and tabs</a></li><li><a href="#editing">Editing</a></li><li><a href="#selection-and-multiple-cursors">Selection and multiple cursors</a></li><li><a href="#find-and-replace">Find and replace</a></li><li><a href="#language-servers">Language servers</a></li><li><a href="#views-zoom-wrap-folding-minimap-split">Views: zoom, wrap, folding, minimap, split</a></li><li><a href="#panels-and-views">Panels and views</a></li><li><a href="#themes">Themes</a></li></ul></aside><article class="prose"><h1>Guide</h1>
 <p class="lead">Everything you need to work in mide, and every shortcut.</p>
 
 <h2 id="open-a-project">Open a project</h2>
@@ -135,10 +135,29 @@
 <div class="table-wrap"><table>
 <thead><tr><th scope="col">Shortcut</th><th scope="col">What it does</th></tr></thead>
 <tbody>
-<tr><td class="keys"><kbd>F12</kbd> or click with <kbd>⌘</kbd></td><td>Go to the definition of the symbol under the caret or clicked (also in the command palette).</td></tr>
+<tr><td class="keys">as you type, or <kbd>⌃</kbd><kbd>Space</kbd></td><td>Code completion. <kbd>↑</kbd> <kbd>↓</kbd> move, <kbd>↩</kbd> or <kbd>Tab</kbd> accept, <kbd>Esc</kbd> closes.</td></tr>
+<tr><td class="keys">rest the mouse, or <kbd>⌘</kbd><kbd>I</kbd></td><td>Documentation for the symbol.</td></tr>
+<tr><td class="keys"><kbd>F12</kbd> or click with <kbd>⌘</kbd></td><td>Go to the definition.</td></tr>
+<tr><td class="keys"><kbd>⇧</kbd><kbd>F12</kbd></td><td>Find references.</td></tr>
+<tr><td class="keys"><kbd>⌘</kbd><kbd>R</kbd></td><td>Go to a symbol in this file.</td></tr>
+<tr><td class="keys"><kbd>F2</kbd></td><td>Rename the symbol everywhere. Open files are changed but left for you to save; other files are changed on disk. Nothing outside the folder is touched.</td></tr>
+<tr><td class="keys"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd></td><td>List every reported problem.</td></tr>
 <tr><td class="keys"><kbd>F8</kbd> / <kbd>⇧</kbd><kbd>F8</kbd></td><td>Next and previous problem in this file.</td></tr>
 </tbody></table></div>
-<p>If the server is not installed, mide says so once and shows the command to install it. Files over about 3 MB are not sent to a server. When a problem appears is up to the server: for Rust, rust-analyzer reports syntax errors as you type, while compiler errors such as type mismatches come from <code>cargo check</code>, which it runs when you save. Turn the whole feature off with <code>language_servers = false</code> under <code>[workspace]</code>. Code completion and hover are not built yet.</p>
+<p>If the server is not installed, mide says so once and shows the command to install it. Files over about 3 MB are not sent to a server. When a problem appears is up to the server: for Rust, rust-analyzer reports syntax errors as you type, while compiler errors such as type mismatches come from <code>cargo check</code>, which it runs when you save. Turn the whole feature off with <code>language_servers = false</code> under <code>[workspace]</code>.</p>
+
+<p>To run a different server, name it in <a href="configuration.html">config.toml</a>.</p>
+
+<h2 id="views-zoom-wrap-folding-minimap-split">Views: zoom, wrap, folding, minimap, split</h2>
+<div class="table-wrap"><table>
+<thead><tr><th scope="col">Shortcut</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td class="keys"><kbd>⌘</kbd><kbd>+</kbd> / <kbd>⌘</kbd><kbd>-</kbd> / <kbd>⌘</kbd><kbd>0</kbd></td><td>Larger text, smaller text, back to the configured size.</td></tr>
+<tr><td class="keys"><kbd>⌥</kbd><kbd>Z</kbd></td><td>Soft wrap (files up to 20,000 lines).</td></tr>
+<tr><td class="keys"><kbd>⌥</kbd><kbd>⌘</kbd><kbd>[</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>]</kbd></td><td>Fold or unfold the indented block at the caret; unfold everything.</td></tr>
+<tr><td class="keys"><kbd>⌥</kbd><kbd>⌘</kbd><kbd>\</kbd></td><td>Show two files side by side. Click a side to work in it.</td></tr>
+<tr><td class="keys">Command palette</td><td><strong>View: Toggle Minimap</strong> shows an overview strip you can click or drag.</td></tr>
+</tbody></table></div>
 
 <h2 id="panels-and-views">Panels and views</h2>
 <div class="table-wrap"><table>

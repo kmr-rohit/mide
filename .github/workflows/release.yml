@@ -16,7 +16,7 @@ jobs:
       # unsigned (users see the "unidentified developer" prompt). See docs/notes/RELEASING.md.
       HAS_SIGNING: ${{ secrets.MACOS_CERTIFICATE != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin

@@ -47,6 +47,12 @@ open_terminals = ["Shell", "Claude"]</code></pre>
 <tr><td><code>font_size</code></td><td><code>12</code></td><td>Between 6 and 48. Line height scales with it.</td></tr>
 </tbody></table></div>
 
+<h3>[language_server.NAME]</h3>
+<p>Run another program for a language family: <code>rust</code>, <code>typescript</code>, <code>python</code>, <code>go</code>, <code>clangd</code>, <code>zig</code>, <code>swift</code> or <code>bash</code>. In a project's own config this only applies once you trust the folder.</p>
+<pre><code>[language_server.python]
+command = "pylsp"
+args = []</code></pre>
+
 <h3>[workspace]</h3>
 <div class="table-wrap"><table>
 <thead><tr><th scope="col">Key</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>

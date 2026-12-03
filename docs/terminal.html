@@ -36,7 +36,7 @@
   </div>
 </header>
 <main id="main">
-<div class="wrap page"><aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#sessions">Sessions</a></li><li><a href="#dock-it-where-you-want-it">Dock it where you want it</a></li><li><a href="#mouse-keyboard-and-scrollback">Mouse, keyboard and scrollback</a></li><li><a href="#profiles">Profiles</a></li><li><a href="#project-folders-and-trust">Project folders and trust</a></li><li><a href="#colors-and-fonts">Colors and fonts</a></li></ul></aside><article class="prose"><h1>Terminal</h1>
+<div class="wrap page"><aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#sessions">Sessions</a></li><li><a href="#dock-it-where-you-want-it">Dock it where you want it</a></li><li><a href="#mouse-keyboard-and-scrollback">Mouse, keyboard and scrollback</a></li><li><a href="#search-links-splits-and-agents">Search, links, splits and agents</a></li><li><a href="#profiles">Profiles</a></li><li><a href="#project-folders-and-trust">Project folders and trust</a></li><li><a href="#colors-and-fonts">Colors and fonts</a></li></ul></aside><article class="prose"><h1>Terminal</h1>
 <p class="lead">Real terminal sessions in a panel you can dock anywhere.</p>
 
 <figure class="shot"><a href="assets/shot-terminal.png" title="Open full size"><img src="assets/shot-terminal.png" width="1800" height="1131" style="height:auto" alt="The editor with a terminal session docked on the right, showing git log output, next to a file with a highlighted error." loading="lazy"></a><figcaption>A shell docked to the right of the editor. Drag the panel to the bottom, left or right.</figcaption></figure>
@@ -58,6 +58,14 @@
   <li>Programs that ask for the mouse (vim, tmux, htop, full-screen AI tools) get real wheel, click and drag events. Hold <kbd>⇧</kbd> to select text instead.</li>
   <li>Full-screen programs without mouse support, such as <code>less</code>, get arrow keys from the wheel.</li>
   <li><kbd>⇧</kbd><kbd>PgUp</kbd>, <kbd>⇧</kbd><kbd>PgDn</kbd>, <kbd>⇧</kbd><kbd>Home</kbd>, <kbd>⇧</kbd><kbd>End</kbd> browse scrollback. <kbd>⌘</kbd><kbd>C</kbd> and <kbd>⌘</kbd><kbd>V</kbd> copy and paste, with bracketed paste support. Double and triple click select a word and a line.</li>
+</ul>
+
+<h2 id="search-links-splits-and-agents">Search, links, splits and agents</h2>
+<ul>
+  <li><kbd>⌘</kbd><kbd>F</kbd> searches the session and its scrollback. <kbd>↩</kbd> goes to older matches, <kbd>⇧</kbd><kbd>↩</kbd> to newer ones.</li>
+  <li><kbd>⌘</kbd>-click a URL to open it, or a file reference such as <code>src/main.rs:12:5</code> to open it at that line (paths are resolved from the project folder).</li>
+  <li><kbd>⌘</kbd><kbd>\</kbd> splits the panel into two sessions; again to undo it.</li>
+  <li><strong>Terminal: Send Working Diff</strong> pastes your uncommitted changes into the session, for an agent to review. Nothing runs until you press <kbd>↩</kbd>.</li>
 </ul>
 
 <h2 id="profiles">Profiles</h2>

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+* **Language support you can work with.** Code completion, hover documentation, go to symbol (⌘R), find references (⇧F12), rename (F2) and a list of all problems (⇧⌘M). Documents are synced incrementally, progress reports no longer flood the status bar, and `[language_server.NAME]` in `config.toml` picks a different server.
+* **Views.** Zoom (⌘+ ⌘- ⌘0), soft wrap (⌥Z), code folding (⌥⌘[ ⌥⌘]), a minimap and split panes (⌥⌘\).
+* **Very long lines** are laid out only where visible: typing in a 3.4 MB single-line file went from about 47 ms to a median 2.6 ms of frame work.
+* **Git** (command palette): stage selected lines, search history, rename / delete / force delete branches, rebase with continue, skip and abort, list conflicted files and accept current, incoming or both.
+* **Terminal:** search the scrollback (⌘F), ⌘-click URLs and `file:line` references, split into two sessions (⌘\), and send the working diff to a session.
+
+Fixed:
+
+* **Stage Hunk** could place newly added lines at the wrong position when an earlier hunk in the file was not staged.
+* After choosing a command from the palette, the keyboard stayed unfocused until you clicked.
+
 ## 0.3.0 (2026-11-24)
 
 * **Find is about 200x faster on big files.** On a 1,000,000-line (35 MB) file, Find next to a match at the very end went from 269 ms to under 1 ms, and typing in the Find bar from 537 ms to 1.6 ms per keystroke. Search now scans large blocks in one pass across all cores. Files over 4 million characters are searched off the UI thread, so typing never waits on it. Select All Occurrences is 7x faster.

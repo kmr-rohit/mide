@@ -5,17 +5,19 @@ Owner: **me** = the maintainer (needs accounts, a Mac, or a decision), **claude*
 
 Last updated: 2026-12-03
 
-## Now: plan for 0.4.0 ("language support you can work with")
+## Now: 0.4.0, built on branch `release-0.4.0`, not pushed or tagged
 
-Proposed, not started. In order:
-
-1. [ ] Type errors after save: reproduce on this repo, fix if the client is at fault, make the docs match (claude).
-2. [ ] Throttle language server progress repaints (claude).
-3. [ ] Completion popup: trigger, filter, keys, accept, with tests for the logic (claude; me to try it in the app).
-4. [ ] Hover documentation (claude).
-5. [ ] Incremental document sync (claude).
-6. [ ] README shows the demo video; update the roadmap, guide and performance notes; update GitHub Actions that warn about Node 20 (claude).
-7. [ ] Manual pass in the app, then tag v0.4.0 (me and claude).
+- [x] Zoom (⌘+ ⌘- ⌘0).
+- [x] Type errors after save: confirmed against rust-analyzer (ignored test `rust_analyzer_reports_a_type_error_after_save`).
+- [x] Progress throttling, incremental sync, completion, hover, symbols, references, rename, problems list, custom servers.
+- [x] Editor: soft wrap, folding, very long lines, minimap, split panes.
+- [x] Git: stage selected lines, history search, branch rename/delete, rebase, conflict resolution. Fixed a Stage Hunk bug found by the new tests.
+- [x] Terminal: search, ⌘-click links, split, send working diff.
+- [x] Docs, README, roadmap, changelog; CI uses checkout@v5.
+- [~] **Manual pass in the app** (owner: me). Checked on screen: soft wrap, folding, zoom, minimap, split panes, completion, accept with Tab, hover.
+      **Not yet tried on screen:** go to symbol, references, rename, problems list, custom server, mouse hover, minimap dragging, clicking between panes,
+      every git palette command, terminal search, ⌘-click links, terminal split, send diff, folding marker with git changes, IME input in wrapped text.
+- [ ] Release: bump to 0.4.0, date the changelog, merge to `main`, push, tag `v0.4.0` (claude, once the manual pass is done).
 
 Owner-only, in parallel, not blocking 0.4.0:
 
@@ -47,28 +49,15 @@ Announce
 - [ ] Show HN, after notarization and the demo exist (owner: me).
 - [~] Build-in-public posts on X. Reply to the Find question drafted; post it after CI and the site deploy are done.
 
-## Product
+## Product: after 0.4.0
 
-- [x] Find: block scan across cores, background search over 4M chars, select-all-occurrences (3e4d9d3).
-- [x] Find bar: selection, copy/cut/select-all, Replace toggle chevron.
-- [~] **Language server support.**
-  - [x] `mide-lsp` crate: JSON-RPC framing, UTF-16 positions, client (initialize, document sync, diagnostics, definition, completion, hover), server lookup. 17 tests with a mock server.
-  - [x] Editor: wavy underlines, status bar counts and message under the caret, F12 go to definition, F8 / Shift-F8 problems, `language_servers` setting.
-  - [x] Tried for real: the ignored real-server test passes, and in the app a syntax error shows the underline, the status bar count and the message (screenshot on the site).
-  - [ ] **Type errors do not show live in this repo.** rust-analyzer returned no diagnostics for a type mismatch in unsaved text (checked with the client outside the GUI, also after a follow-up edit). They are expected to come from `cargo check` after a save, which I have not verified: save a file with a type error, wait for the first `cargo check`, and see if the underline appears. Docs say "after you save" for Rust.
-  - [ ] rust-analyzer sends hundreds of progress messages while loading; each one repaints the status bar. Throttle them.
-  - [ ] Completion popup (the client already parses completion items; needs the popup UI, key handling and accepting an item).
-  - [ ] Hover documentation, go to symbol, find references, rename.
-  - [ ] Custom server commands in `config.toml` (needs to respect workspace trust).
-  - [ ] Incremental document sync (today the whole file is re-sent after a 250 ms pause; files over about 3 MB are skipped).
-  - [ ] Problems list panel.
+- [ ] Language servers: snippets, signature help, code actions, formatting.
 - [ ] Linux port (GPUI supports it; PTY, file watching and packaging need work).
-- [ ] Split panes, soft wrap, code folding, minimap.
-- [ ] Send the current diff to an agent session; open the files an agent just changed.
-- [ ] Terminal: search, clickable links and paths, split sessions.
-- [ ] Git: line staging, conflict resolution, rebase, branch delete/rename, history search.
+- [ ] The same file in both split panes; soft wrap beyond 20,000 lines; wrapped-aware Home/End and page movement.
+- [ ] Menus in the git window for the branch, rebase and conflict actions.
+- [ ] A problems panel that stays open (today it is a searchable list).
+- [ ] Debugger, extensions.
 - [ ] Automatic updates.
-- [ ] Faster path for one very long line (3 MB minified line: about 47 ms per keystroke).
 
 ## Housekeeping
 

@@ -1625,10 +1625,11 @@ impl Workspace {
         })
         .detach();
         let root = self.root.clone();
-        let wrap = self.layout.soft_wrap;
+        let (wrap, minimap) = (self.layout.soft_wrap, self.layout.minimap);
         editor.update(cx, |ed, cx| {
             ed.set_repo(root, cx);
             ed.set_wrap(wrap, cx);
+            ed.set_minimap(minimap, cx);
         });
         self.tabs.push(editor);
     }
@@ -2472,6 +2473,15 @@ impl Workspace {
         self.flash(format!("Soft wrap {}{note}", if wrap { "on" } else { "off" }), cx);
     }
 
+    fn toggle_minimap(&mut self, cx: &mut Context<Self>) {
+        self.layout.minimap = !self.layout.minimap;
+        self.layout.save();
+        let on = self.layout.minimap;
+        for editor in self.tabs.clone() {
+            editor.update(cx, |ed, cx| ed.set_minimap(on, cx));
+        }
+    }
+
     /// Open `~/.config/mide/keymap.toml`, creating it from the template first.
     fn edit_keymap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = crate::keymap::path() else { return };
@@ -3046,6 +3056,7 @@ impl Workspace {
             cmd("View: Dark Theme", "", Command::ThemeDark),
             cmd("View: Toggle Light/Dark Theme", "⌘⌥T", Command::ToggleTheme),
             cmd("View: Toggle Soft Wrap", "⌥Z", Command::ToggleWrap),
+            cmd("View: Toggle Minimap", "", Command::ToggleMinimap),
             cmd("View: Fold / Unfold Block", "⌥⌘[", Command::ToggleFold),
             cmd("View: Unfold All", "⌥⌘]", Command::UnfoldAll),
             cmd("View: Zoom In", "⌘+", Command::ZoomIn),
@@ -3191,6 +3202,7 @@ impl Workspace {
                 Command::ThemeDark => self.set_theme(theme::Mode::Dark, cx),
                 Command::ToggleTheme => self.toggle_theme(&ToggleTheme, window, cx),
                 Command::ToggleWrap => self.toggle_wrap(cx),
+                Command::ToggleMinimap => self.toggle_minimap(cx),
                 Command::ToggleFold => {
                     if let Some(ed) = self.active_editor().cloned() {
                         ed.update(cx, |ed, cx| ed.toggle_fold(cx));
@@ -3804,6 +3816,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::toggle_theme))
             .on_action(cx.listener(|this, _: &SplitTerminal, window, cx| this.split_terminal(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleWrap, _, cx| this.toggle_wrap(cx)))
+            .on_action(cx.listener(|this, _: &ToggleMinimap, _, cx| this.toggle_minimap(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(Some(1.0), cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(Some(-1.0), cx)))
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(None, cx)))

@@ -51,6 +51,7 @@ pub enum Command {
     SendDiff,
     SplitTerminal,
     ToggleWrap,
+    ToggleMinimap,
     ToggleFold,
     UnfoldAll,
     NextProblem,

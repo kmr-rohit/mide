@@ -54,6 +54,10 @@ const MAX_MATCHES: usize = 10_000;
 const SYNC_FIND_CHARS: usize = 4_000_000;
 /// Files bigger than this many chars are not sent to a language server (it would re-send the whole text on every pause).
 pub const LSP_MAX_CHARS: usize = 3_000_000;
+/// The overview strip: its width, and the height and column width of a line in it.
+const MINIMAP_W: f32 = 86.0;
+const MINIMAP_LINE: f32 = 3.0;
+const MINIMAP_COL: f32 = 0.8;
 /// Without wrapping, only the part of a longer line (in chars) that is in view gets laid out.
 const LONG_LINE: usize = 10_000;
 /// Background for every find match (the current one is also selected).
@@ -303,6 +307,9 @@ pub struct EditorView {
     map_stale: bool,
     /// Columns that fit across the view, as last painted.
     wrap_cols: usize,
+    /// Show the overview strip, and whether it is being dragged.
+    minimap: bool,
+    minimap_drag: bool,
     /// Set when an input arrives; cleared at the end of the paint it causes.
     last_input: Option<Instant>,
 }
@@ -359,6 +366,8 @@ impl EditorView {
             map: Map::default(),
             map_stale: true,
             wrap_cols: 80,
+            minimap: false,
+            minimap_drag: false,
             last_input: None,
         }
     }
@@ -826,6 +835,30 @@ impl EditorView {
         }
     }
 
+    pub fn set_minimap(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.minimap != on {
+            self.minimap = on;
+            cx.notify();
+        }
+    }
+
+    /// The strip's left edge on screen, when it is shown.
+    fn minimap_left(&self) -> Option<f32> {
+        let l = self.layout.as_ref()?;
+        (self.minimap && self.show_gutter).then(|| f32::from(l.bounds.right()) - SCROLLBAR_W - MINIMAP_W)
+    }
+
+    /// Centre the view on the row drawn at height `y` of the strip.
+    fn minimap_scroll_to(&mut self, y: f32, cx: &mut Context<Self>) {
+        let Some(l) = self.layout.as_ref() else { return };
+        let height = f32::from(l.bounds.size.height);
+        let first = minimap_first(self.map.len(), height, self.scroll_y / fonts::line_height());
+        let row = first as f32 + (y - f32::from(l.bounds.top())) / MINIMAP_LINE;
+        self.scroll_y = row.max(0.0) * fonts::line_height() - height / 2.0;
+        self.clamp_scroll();
+        cx.notify();
+    }
+
     /// Fold the block the caret's line opens (or the one around it); unfold if it is folded.
     pub fn toggle_fold(&mut self, cx: &mut Context<Self>) {
         let line = self.buffer.line_col(self.buffer.selections().last().map_or(0, |s| s.head)).0;
@@ -862,6 +895,13 @@ impl EditorView {
         let across = col - self.map.seg(row).start.min(col);
         let target = if down { (row + 1).min(self.map.len() - 1) } else { row.saturating_sub(1) };
         if target == row {
+            // Already on the first or last row: go to the very start or end, like unwrapped text.
+            let to = if down { self.buffer.len_chars() } else { 0 };
+            if extend {
+                self.buffer.extend_primary_to(to);
+            } else {
+                self.buffer.set_cursor(to);
+            }
             return;
         }
         let seg = self.map.seg(target);
@@ -1406,6 +1446,13 @@ impl EditorView {
     fn on_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle);
         self.close_popups(cx);
+        if let Some(left) = self.minimap_left() {
+            let x = f32::from(e.position.x);
+            if x >= left && x < left + MINIMAP_W {
+                self.minimap_drag = true;
+                return self.minimap_scroll_to(f32::from(e.position.y), cx);
+            }
+        }
         if let (Some((top, _track, at, thumb, _)), Some(l)) = (self.scrollbar(), self.layout.as_ref()) {
             if f32::from(e.position.x) >= f32::from(l.bounds.right()) - SCROLLBAR_W - 2.0 {
                 let y = f32::from(e.position.y) - top;
@@ -1450,6 +1497,7 @@ impl EditorView {
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.minimap_drag = false;
         self.selecting = false;
         self.scroll_drag = None;
     }
@@ -1469,6 +1517,9 @@ impl EditorView {
                 self.drag_scroll_to(f32::from(e.position.y) - top, cx);
             }
             return;
+        }
+        if self.minimap_drag {
+            return self.minimap_scroll_to(f32::from(e.position.y), cx);
         }
         if !self.selecting {
             let over_word = self
@@ -1899,7 +1950,41 @@ struct EditorElement {
     editor: Entity<EditorView>,
 }
 
+/// What the overview strip draws: per row (start column, width in columns), and the box marking the
+/// part in view as (y, height).
+struct Minimap {
+    lines: Vec<(u16, u16)>,
+    view: (f32, f32),
+}
+
+/// The first row the strip shows: it scrolls in proportion, so the view box stays on it.
+fn minimap_first(rows: usize, height: f32, top_row: f32) -> usize {
+    let fit = (height / MINIMAP_LINE) as usize;
+    if rows <= fit {
+        return 0;
+    }
+    let progress = (top_row / (rows.saturating_sub(1).max(1)) as f32).clamp(0.0, 1.0);
+    ((rows - fit) as f32 * progress) as usize
+}
+
+/// A row's text as a bar: where it starts and how long it is, in columns (capped to the strip).
+fn minimap_bar(line: &str, start: usize, end: usize) -> (u16, u16) {
+    let cap = (MINIMAP_W / MINIMAP_COL) as usize;
+    let (mut col, mut from, mut to) = (0, None, 0);
+    for c in line.chars().skip(start).take(end.saturating_sub(start).min(cap)) {
+        let w = if c == '\t' { TAB_SIZE } else { 1 };
+        if !c.is_whitespace() {
+            from.get_or_insert(col);
+            to = col + w;
+        }
+        col += w;
+    }
+    let from = from.unwrap_or(0).min(cap);
+    (from as u16, (to.min(cap).saturating_sub(from)) as u16)
+}
+
 struct Frame {
+    minimap: Option<Minimap>,
     gutter_w: f32,
     cell_w: f32,
     scroll_x: f32,
@@ -1975,7 +2060,8 @@ impl gpui::Element for EditorElement {
             } else {
                 8.0
             };
-            let text_w = f32::from(bounds.size.width) - gutter_w;
+            let strip = if ed.minimap && ed.show_gutter { MINIMAP_W + SCROLLBAR_W } else { 0.0 };
+            let text_w = (f32::from(bounds.size.width) - gutter_w - strip).max(cell_w * 8.0);
             let cols = ((text_w / cell_w) as usize).saturating_sub(2).max(8);
             if cols != ed.wrap_cols {
                 ed.wrap_cols = cols;
@@ -2141,8 +2227,22 @@ impl gpui::Element for EditorElement {
                 })
                 .collect();
 
+            let minimap = (strip > 0.0).then(|| {
+                let top_row = ed.scroll_y / fonts::line_height();
+                let first = minimap_first(ed.map.len(), height, top_row);
+                let shown = ((height / MINIMAP_LINE).ceil() as usize).min(ed.map.len() - first);
+                let lines = (first..first + shown)
+                    .map(|i| {
+                        let seg = ed.map.seg(i);
+                        ed.buffer.with_line(seg.line, |l| minimap_bar(l, seg.start, seg.end))
+                    })
+                    .collect();
+                Minimap { lines, view: ((top_row - first as f32) * MINIMAP_LINE, height / fonts::line_height() * MINIMAP_LINE) }
+            });
+
             perf::note_prepaint(started);
             Frame {
+                minimap,
                 gutter_w,
                 cell_w,
                 scroll_x: ed.scroll_x,
@@ -2313,6 +2413,23 @@ impl gpui::Element for EditorElement {
                 window.paint_quad(fill(
                     Bounds::new(point(bounds.left() + px(1.), y_of(i) + dy), size(px(w), h)),
                     hsla(Rgb::hex(color)),
+                ));
+            }
+        }
+
+        if let Some(map) = &frame.minimap {
+            let left = bounds.right() - px(SCROLLBAR_W + MINIMAP_W);
+            window.paint_quad(fill(Bounds::new(point(left, bounds.top()), size(px(MINIMAP_W + SCROLLBAR_W), bounds.size.height)), hsla(theme.background)));
+            window.paint_quad(fill(Bounds::new(point(left, bounds.top() + px(map.view.0)), size(px(MINIMAP_W), px(map.view.1.max(6.0)))), hsla(theme.line_highlight)));
+            let mut ink = hsla(theme.foreground);
+            ink.a = 0.45;
+            for (i, &(from, width)) in map.lines.iter().enumerate().filter(|(_, l)| l.1 > 0) {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(left + px(4.0 + from as f32 * MINIMAP_COL), bounds.top() + px(i as f32 * MINIMAP_LINE)),
+                        size(px((width as f32 * MINIMAP_COL).min(MINIMAP_W - 6.0 - from as f32 * MINIMAP_COL).max(1.0)), px(MINIMAP_LINE - 1.0)),
+                    ),
+                    ink,
                 ));
             }
         }
@@ -2602,5 +2719,17 @@ mod tests {
         assert_eq!((r[0].0, r[0].1), (1, 2));
         assert_eq!((r[1].0, r[1].1), (1, 2));
         assert!(squiggle_ranges("", &Expanded::new(""), &[(0, 1, Severity::Error)]).is_empty());
+    }
+
+    #[test]
+    fn the_overview_strip_follows_the_view() {
+        assert_eq!(minimap_first(10, 300.0, 5.0), 0, "everything fits");
+        assert_eq!(minimap_first(1000, 300.0, 0.0), 0);
+        assert_eq!(minimap_first(1000, 300.0, 999.0), 900, "at the bottom the strip shows the end");
+        assert_eq!(minimap_bar("    let x;  ", 0, usize::MAX), (4, 6));
+        assert_eq!(minimap_bar("\tab", 0, usize::MAX), (4, 2));
+        assert_eq!(minimap_bar("   ", 0, usize::MAX), (0, 0));
+        assert_eq!(minimap_bar("abcdef", 2, 4), (0, 2), "one wrapped piece");
+        assert!(minimap_bar(&"x".repeat(5000), 0, usize::MAX).1 as f32 * MINIMAP_COL <= MINIMAP_W);
     }
 }

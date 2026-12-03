@@ -12,6 +12,9 @@ use gpui::{
 };
 use mide_term::{CursorKind, Rgb8, SelectKind, Size, SnapCell, SpawnOptions, TermEvent, Terminal};
 
+use crate::input::{LineInput, Mods as InputMods, Outcome};
+use crate::links::{self, Link};
+use mide_term::Found;
 use crate::fonts;
 use crate::keys::{self, MouseBtn, MouseKind, Mods};
 use crate::theme::{self, ui};
@@ -24,6 +27,15 @@ pub enum TerminalEvent {
     Exited(Option<i32>),
     /// The window title or output changed in a way the tab strip may show.
     TitleChanged,
+    /// ⌘-click on a URL or file reference in the output.
+    OpenLink(Link),
+}
+
+/// The ⌘F bar over a session.
+#[derive(Default)]
+struct Search {
+    input: LineInput,
+    found: Option<Found>,
 }
 
 #[derive(Clone, Copy)]
@@ -43,6 +55,7 @@ pub struct TerminalView {
     last_cell: Option<(usize, usize)>,
     /// Lines scrolled up into history (drives the "back to bottom" pill).
     scrolled: usize,
+    search: Option<Search>,
     pub exited: Option<Option<i32>>,
 }
 
@@ -99,6 +112,7 @@ impl TerminalView {
                 held: None,
                 last_cell: None,
                 scrolled: 0,
+            search: None,
                 exited: None,
             }
         }))
@@ -151,11 +165,64 @@ impl TerminalView {
 
     // ---- input -------------------------------------------------------------------
 
+    /// Select the next match: older (up the scrollback) or newer. `fresh` starts from the bottom.
+    fn search_step(&mut self, older: bool, fresh: bool) {
+        let Some(search) = self.search.as_mut() else { return };
+        let from = if fresh { None } else { search.found };
+        search.found = self.term.find(search.input.text(), from, older);
+        match search.found {
+            Some(f) => self.term.show_match(f),
+            None => self.term.clear_selection(),
+        }
+    }
+
+    /// Keys while the search bar is open. False for keys the bar leaves to others.
+    fn search_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let k = &e.keystroke;
+        let m = &k.modifiers;
+        let Some(search) = self.search.as_mut() else { return false };
+        match k.key.as_str() {
+            "escape" => {
+                self.search = None;
+                self.term.clear_selection();
+            }
+            "enter" => self.search_step(!m.shift, false),
+            "g" if m.platform => self.search_step(!m.shift, false),
+            "c" if m.platform => self.copy_selection(cx),
+            "v" if m.platform => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                    if search.input.insert(text.lines().next().unwrap_or("")) {
+                        self.search_step(true, true);
+                    }
+                }
+            }
+            key => {
+                let mods = InputMods { alt: m.alt, cmd: m.platform, ctrl: m.control, shift: m.shift };
+                match search.input.key(key, k.key_char.as_deref(), mods) {
+                    Outcome::Changed => self.search_step(true, true),
+                    Outcome::Moved => {}
+                    Outcome::Ignored => return !m.platform,
+                }
+            }
+        }
+        true
+    }
+
     fn on_key_down(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.search.is_some() && self.search_key(e, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let k = &e.keystroke;
         if k.modifiers.platform {
             // ⌘ combos belong to the app, except copy/paste which act on the terminal.
             match k.key.as_str() {
+                "f" if !k.modifiers.shift && !k.modifiers.alt => {
+                    self.search = Some(Search::default());
+                    cx.stop_propagation();
+                    cx.notify();
+                }
                 "c" => {
                     self.copy_selection(cx);
                     cx.stop_propagation();
@@ -235,6 +302,14 @@ impl TerminalView {
     fn on_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle);
         let Some(cell) = self.cell_at(e.position) else { return };
+        if e.button == MouseButton::Left && e.modifiers.platform {
+            let snap = self.term.snapshot();
+            let line: Vec<char> = (0..snap.cols).map(|c| snap.cell(cell.0, c).ch).collect();
+            if let Some(link) = links::link_at(&line, cell.1) {
+                cx.emit(TerminalEvent::OpenLink(link));
+                return;
+            }
+        }
         if self.program_wants_mouse(e.modifiers.shift) {
             let btn = match e.button {
                 MouseButton::Left => MouseBtn::Left,
@@ -357,6 +432,39 @@ impl Render for TerminalView {
             .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::on_mouse_up))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .child(TerminalElement { view: cx.entity() })
+            .when_some(self.search.as_ref(), |d, search| {
+                let (before, picked, after, _) = search.input.segments();
+                let status = match (search.input.is_empty(), search.found) {
+                    (true, _) => "↩ older · ⇧↩ newer",
+                    (false, Some(_)) => "found",
+                    (false, None) => "no match",
+                };
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(6.))
+                        .right(px(14.))
+                        .w(px(320.))
+                        .h(px(26.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(5.))
+                        .border_1()
+                        .border_color(gpui::rgb(u.accent))
+                        .bg(gpui::rgb(u.pal_input_bg))
+                        .text_color(gpui::rgb(u.pal_text))
+                        .text_size(px(12.))
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .child(before.to_owned())
+                        .child(div().bg(gpui::rgb(u.term_selection)).child(picked.to_owned()))
+                        .child(div().w(px(1.5)).h(px(14.)).bg(gpui::rgb(u.pal_text)))
+                        .child(after.to_owned())
+                        .child(div().flex_1())
+                        .child(div().text_color(gpui::rgb(u.pal_muted)).child(status)),
+                )
+            })
             .when(self.scrolled > 0, |d| {
                 d.child(
                     div()

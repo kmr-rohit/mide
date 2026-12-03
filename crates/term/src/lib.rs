@@ -225,6 +225,19 @@ impl EventListener for Listener {
     }
 }
 
+/// A search match: a line (0 is the top of the screen, negative lines are scrollback) and the
+/// first and last column it covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Found {
+    pub line: i32,
+    pub start: usize,
+    pub end: usize,
+}
+
+fn lower(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
 pub struct Terminal {
     term: Arc<FairMutex<Term<Listener>>>,
     sender: EventLoopSender,
@@ -426,6 +439,59 @@ impl Terminal {
 
     pub fn clear_selection(&self) {
         self.term.lock().selection = None;
+    }
+
+    /// Find `needle` (ignoring case) in the scrollback and screen, starting just past `from`
+    /// (or at the newest output) and moving to older lines when `older`. Wraps around.
+    pub fn find(&self, needle: &str, from: Option<Found>, older: bool) -> Option<Found> {
+        let needle: Vec<char> = needle.chars().map(lower).collect();
+        if needle.is_empty() {
+            return None;
+        }
+        let term = self.term.lock();
+        let grid = term.grid();
+        let (cols, rows) = (grid.columns(), grid.screen_lines() as i32);
+        let top = -(grid.history_size() as i32);
+        let mut all = Vec::new();
+        for line in top..rows {
+            // One entry per character, remembering its column (wide characters take two).
+            let mut text = Vec::with_capacity(cols);
+            for col in 0..cols {
+                let c = &grid[Point::new(Line(line), Column(col))];
+                if !c.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                    text.push((lower(c.c), col));
+                }
+            }
+            for i in 0..text.len().saturating_sub(needle.len() - 1) {
+                if text[i..i + needle.len()].iter().map(|t| t.0).eq(needle.iter().copied()) {
+                    all.push(Found { line, start: text[i].1, end: text[i + needle.len() - 1].1 });
+                }
+            }
+        }
+        let key = |f: &Found| (f.line, f.start);
+        match (from, older) {
+            (None, true) => all.last().copied(),
+            (None, false) => all.first().copied(),
+            (Some(f), true) => all.iter().rev().find(|m| key(m) < key(&f)).or(all.last()).copied(),
+            (Some(f), false) => all.iter().find(|m| key(m) > key(&f)).or(all.first()).copied(),
+        }
+    }
+
+    /// Scroll a match into view and select it (so it is highlighted and ⌘C copies it).
+    pub fn show_match(&self, f: Found) {
+        let mut term = self.term.lock();
+        let (rows, offset, history) = {
+            let g = term.grid();
+            (g.screen_lines() as i32, g.display_offset() as i32, g.history_size() as i32)
+        };
+        let row = f.line + offset;
+        if row < 0 || row >= rows {
+            let want = (rows / 2 - f.line).clamp(0, history);
+            term.scroll_display(Scroll::Delta(want - offset));
+        }
+        let mut selection = Selection::new(SelectionType::Simple, Point::new(Line(f.line), Column(f.start)), Side::Left);
+        selection.update(Point::new(Line(f.line), Column(f.end)), Side::Right);
+        term.selection = Some(selection);
     }
 
     pub fn snapshot(&self) -> Snapshot {

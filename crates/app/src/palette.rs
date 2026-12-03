@@ -49,6 +49,7 @@ pub enum Command {
     KeepBoth,
     NextConflict,
     SendDiff,
+    SplitTerminal,
     NextProblem,
     PrevProblem,
     EditKeymap,

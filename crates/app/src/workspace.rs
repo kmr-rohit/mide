@@ -38,7 +38,7 @@ use crate::search_view::{SearchEvent, SearchView};
 
 actions!(
     workspace,
-    [Save, SaveAs, NewFile, FindInFiles, NewWindow, OpenFolderInNewWindow, SendSelectionToTerminal, SendPathToTerminal, StageHunk, RevertHunk, NextChange, PrevChange, GoToDefinition, GoToSymbol, FindReferences, RenameSymbol, ShowProblems, NextProblem, PrevProblem, CloseTab, NextTab, PrevTab, Quit, ToggleGit, OpenFolder, QuickOpen, CommandPalette, ToggleTerminal, NewTerminal, ToggleSidebar, CloseFolder, ToggleTheme, GotoLine, ZoomIn, ZoomOut, ZoomReset]
+    [Save, SaveAs, NewFile, FindInFiles, NewWindow, OpenFolderInNewWindow, SendSelectionToTerminal, SendPathToTerminal, StageHunk, RevertHunk, NextChange, PrevChange, GoToDefinition, GoToSymbol, FindReferences, RenameSymbol, ShowProblems, NextProblem, PrevProblem, CloseTab, NextTab, PrevTab, Quit, ToggleGit, OpenFolder, QuickOpen, CommandPalette, ToggleTerminal, NewTerminal, ToggleSidebar, CloseFolder, ToggleTheme, GotoLine, ZoomIn, ZoomOut, ZoomReset, SplitTerminal]
 );
 
 /// Payload for dragging the terminal panel by its header to another dock.
@@ -186,6 +186,8 @@ pub struct Workspace {
     /// A rename waiting for the new name.
     pending_rename: Option<(Entity<EditorView>, mide_lsp::types::Position)>,
     branch_pick: Option<BranchPick>,
+    /// Two sessions shown side by side whenever either is the active one.
+    term_split: Option<(EntityId, EntityId)>,
     root: Option<PathBuf>,
     tree: Option<FileTree>,
     recent: Vec<PathBuf>,
@@ -243,6 +245,7 @@ impl Workspace {
             lsp_sync_gen: HashMap::new(),
             pending_rename: None,
             branch_pick: None,
+            term_split: None,
             root: None,
             tree: None,
             recent: recent::load(),
@@ -2533,6 +2536,7 @@ impl Workspace {
 
         cx.subscribe_in(&view, window, |ws, view, ev: &TerminalEvent, window, cx| match ev {
             TerminalEvent::TitleChanged => cx.notify(),
+            TerminalEvent::OpenLink(link) => ws.open_link(link.clone(), window, cx),
             TerminalEvent::Exited(code) => {
                 let Some(ix) = ws.terminals.iter().position(|s| &s.view == view) else { return };
                 if code.is_none_or(|c| c == 0) {
@@ -2581,6 +2585,57 @@ impl Workspace {
             window.focus(&h);
         }
         cx.notify();
+    }
+
+    /// ⌘-click in a terminal: URLs go to the browser, file references open in the editor.
+    fn open_link(&mut self, link: crate::links::Link, window: &mut Window, cx: &mut Context<Self>) {
+        match link {
+            crate::links::Link::Url(url) => cx.open_url(&url),
+            crate::links::Link::File { path, line, column } => {
+                let expanded = match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
+                    (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+                    _ => PathBuf::from(&path),
+                };
+                let full = if expanded.is_absolute() { expanded } else { self.root.clone().unwrap_or_default().join(expanded) };
+                if !full.is_file() {
+                    return self.flash(format!("No file “{path}” here"), cx);
+                }
+                self.show_term = true;
+                self.open_file(&full, window, cx);
+                if let (Some(line), Some(ed)) = (line, self.active_editor().cloned()) {
+                    ed.update(cx, |ed, cx| ed.goto(line, column.unwrap_or(1), cx));
+                }
+            }
+        }
+    }
+
+    /// Open a second shell beside the active session; again to go back to one.
+    fn split_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active = self.terminals.get(self.active_term).map(|s| s.view.entity_id());
+        if self.term_split.is_some_and(|(a, b)| active == Some(a) || active == Some(b)) {
+            self.term_split = None;
+            return cx.notify();
+        }
+        let Some(first) = active else { return self.spawn_terminal("Shell", window, cx) };
+        let before = self.terminals.len();
+        self.spawn_terminal("Shell", window, cx);
+        if self.terminals.len() > before {
+            self.term_split = Some((first, self.terminals[self.active_term].view.entity_id()));
+        }
+    }
+
+    /// The sessions the panel shows: the active one, or both halves of a split it belongs to.
+    fn visible_terminals(&self) -> Vec<usize> {
+        let active = self.active_term.min(self.terminals.len().saturating_sub(1));
+        let find = |id| self.terminals.iter().position(|s| s.view.entity_id() == id);
+        if let Some((a, b)) = self.term_split {
+            if let (Some(a), Some(b)) = (find(a), find(b)) {
+                if a == active || b == active {
+                    return vec![a, b];
+                }
+            }
+        }
+        vec![active]
     }
 
     fn focus_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2945,6 +3000,7 @@ impl Workspace {
             cmd("Conflict: Accept Incoming Change", "", Command::KeepIncoming),
             cmd("Conflict: Accept Both Changes", "", Command::KeepBoth),
             cmd("Terminal: Send Working Diff", "", Command::SendDiff),
+            cmd("Terminal: Split / Unsplit", "⌘\\", Command::SplitTerminal),
             cmd("Git: Revert Hunk", "", Command::RevertHunk),
             cmd("Language: Go to Definition", "F12", Command::GoToDefinition),
             cmd("Language: Go to Symbol in File…", "⌘R", Command::GoToSymbol),
@@ -3062,6 +3118,7 @@ impl Workspace {
                 Command::KeepIncoming => self.keep_conflict_side(mide_core::conflict::Keep::Incoming, cx),
                 Command::KeepBoth => self.keep_conflict_side(mide_core::conflict::Keep::Both, cx),
                 Command::SendDiff => self.send_diff(window, cx),
+                Command::SplitTerminal => self.split_terminal(window, cx),
                 Command::GoToSymbol => self.go_to_symbol(window, cx),
                 Command::FindReferences => self.find_references(window, cx),
                 Command::RenameSymbol => self.rename_symbol(window, cx),
@@ -3348,7 +3405,6 @@ impl Workspace {
     }
 
     fn render_terminal_pane(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let active = &self.terminals[self.active_term.min(self.terminals.len() - 1)];
         let dock = self.layout.terminal_dock;
         let pane = div().flex_none().flex().flex_col().bg(rgb(ui().term_bg)).border_color(rgb(ui().pane_border));
         let pane = match dock {
@@ -3449,7 +3505,14 @@ impl Workspace {
                             .child(format!("⇆ {}", dock.label())),
                     ),
             )
-            .child(div().flex_1().min_h_0().min_w_0().child(active.view.clone()))
+            .child(div().flex_1().min_h_0().min_w_0().flex().children(self.visible_terminals().into_iter().enumerate().map(|(n, i)| {
+                div()
+                    .flex_1()
+                    .h_full()
+                    .min_w_0()
+                    .when(n > 0, |d| d.border_l_1().border_color(rgb(ui().pane_border)))
+                    .child(self.terminals[i].view.clone())
+            })))
     }
 
     fn render_welcome(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -3709,6 +3772,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::new_terminal))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_theme))
+            .on_action(cx.listener(|this, _: &SplitTerminal, window, cx| this.split_terminal(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(Some(1.0), cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(Some(-1.0), cx)))
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(None, cx)))

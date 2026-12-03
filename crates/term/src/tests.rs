@@ -206,3 +206,19 @@ fn plain_shells_do_not_report_the_mouse() {
     let t = Terminal::spawn(sh("sleep 5"), Size::new(20, 5)).unwrap();
     assert!(!t.mouse_mode().active());
 }
+
+#[test]
+fn search_walks_scrollback_both_ways_and_selects_the_match() {
+    let mut t = Terminal::spawn(sh("echo Needle-one; i=0; while [ $i -lt 40 ]; do echo line$i; i=$((i+1)); done; echo needle-two; sleep 5"), Size::new(40, 5)).unwrap();
+    wait_for(&mut t, |s| s.text().contains("needle-two"));
+    let newest = t.find("NEEDLE", None, true).unwrap();
+    let oldest = t.find("needle", Some(newest), true).unwrap();
+    assert!(oldest.line < newest.line, "{oldest:?} {newest:?}");
+    assert_eq!(t.find("needle", Some(oldest), true), Some(newest), "wraps around");
+    assert_eq!(t.find("needle", Some(oldest), false), Some(newest));
+    assert!(t.find("absent", None, true).is_none() && t.find("", None, true).is_none());
+    t.show_match(oldest);
+    assert!(t.display_offset() > 0);
+    assert!(t.snapshot().text().contains("Needle-one"), "scrolled into view");
+    assert_eq!(t.selection_text().as_deref(), Some("Needle"));
+}

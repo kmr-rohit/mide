@@ -10,6 +10,7 @@ mod keys;
 mod keymap;
 mod lsp;
 mod layout;
+mod links;
 mod palette;
 mod profile;
 mod perf;
@@ -286,6 +287,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-p", CommandPalette, None),
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("cmd-shift-t", NewTerminal, None),
+        KeyBinding::new("cmd-\\", SplitTerminal, Some("Terminal")),
         KeyBinding::new("enter", PaletteConfirm, Some("Palette")),
         KeyBinding::new("escape", PaletteCancel, Some("Palette")),
         KeyBinding::new("up", PaletteUp, Some("Palette")),

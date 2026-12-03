@@ -2989,6 +2989,8 @@ impl Workspace {
             }
             PaletteEvent::Chosen(choice) => {
                 ws.close_palette(false);
+                // Give the keyboard back first; a command that moves focus then overrides this.
+                ws.refocus_after_palette(window, cx);
                 ws.run_choice(choice.clone(), window, cx);
                 cx.notify();
             }

@@ -34,6 +34,21 @@ pub enum Command {
     FindReferences,
     RenameSymbol,
     ShowProblems,
+    RenameBranch,
+    DeleteBranch,
+    ForceDeleteBranch,
+    Rebase,
+    RebaseContinue,
+    RebaseSkip,
+    AbortRebaseOrMerge,
+    ConflictedFiles,
+    SearchHistory,
+    StageLines,
+    KeepCurrent,
+    KeepIncoming,
+    KeepBoth,
+    NextConflict,
+    SendDiff,
     NextProblem,
     PrevProblem,
     EditKeymap,
@@ -75,6 +90,10 @@ pub enum Choice {
     File(PathBuf),
     /// A place in a file: symbols, references, problems.
     Location(PathBuf, mide_lsp::types::Position),
+    /// A local git branch, for the action that asked for one.
+    Branch(String),
+    /// A commit hash from history search.
+    Commit(String),
     Command(Command),
     /// Start a terminal session from the profile with this name.
     Terminal(String),

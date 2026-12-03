@@ -96,6 +96,15 @@ enum NameAction {
     NewFile(PathBuf),
     NewFolder(PathBuf),
     Rename(PathBuf),
+    RenameBranch(String),
+}
+
+/// What choosing a branch from the list does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BranchPick {
+    Delete,
+    ForceDelete,
+    Rebase,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +185,7 @@ pub struct Workspace {
     lsp_sync_gen: HashMap<EntityId, u64>,
     /// A rename waiting for the new name.
     pending_rename: Option<(Entity<EditorView>, mide_lsp::types::Position)>,
+    branch_pick: Option<BranchPick>,
     root: Option<PathBuf>,
     tree: Option<FileTree>,
     recent: Vec<PathBuf>,
@@ -232,6 +242,7 @@ impl Workspace {
             lsp: lsp_hub,
             lsp_sync_gen: HashMap::new(),
             pending_rename: None,
+            branch_pick: None,
             root: None,
             tree: None,
             recent: recent::load(),
@@ -1056,6 +1067,173 @@ impl Workspace {
         }
     }
 
+    // ---- git commands from the palette ---------------------------------------------------
+
+    /// Run a git operation in the background, say how it went, and refresh everything that shows git.
+    fn git_run(&mut self, label: &'static str, op: impl FnOnce(&Path) -> mide_git::ops::OpResult + Send + 'static, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else { return self.flash("Open a folder first (⌘O)", cx) };
+        self.flash(format!("{label}…"), cx);
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { op(&root) }).await;
+            let _ = this.update(cx, |ws, cx| {
+                match result {
+                    Ok(_) => ws.flash(format!("{label}: done"), cx),
+                    Err(e) => ws.flash(format!("{label}: {}", e.lines().next().unwrap_or("failed")), cx),
+                }
+                ws.refresh_git(cx);
+                for editor in ws.tabs.clone() {
+                    editor.update(cx, |ed, cx| ed.refresh_git_info(cx));
+                }
+                if let Some(v) = &ws.git_view {
+                    v.update(cx, |v, cx| v.reload(cx));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Operations that rewrite files must not run under unsaved edits.
+    fn all_saved(&mut self, what: &str, cx: &mut Context<Self>) -> bool {
+        let dirty = self.tabs.iter().any(|t| t.read(cx).buffer.is_dirty() && t.read(cx).path.is_some());
+        if dirty {
+            self.flash(format!("Save your files before you {what}"), cx);
+        }
+        !dirty
+    }
+
+    fn pick_branch(&mut self, pick: BranchPick, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else { return self.flash("Open a folder first (⌘O)", cx) };
+        if pick == BranchPick::Rebase && !self.all_saved("rebase", cx) {
+            return;
+        }
+        let current = mide_git::ops::current_branch(&root).unwrap_or_default();
+        let branches = match mide_git::ops::local_branches(&root) {
+            Ok(b) => b,
+            Err(e) => return self.flash(e, cx),
+        };
+        let items: Vec<Item> = branches
+            .into_iter()
+            .filter(|b| *b != current)
+            .map(|b| Item { label: b.clone(), shortcut: String::new(), choice: Choice::Branch(b) })
+            .collect();
+        if items.is_empty() {
+            return self.flash("There is no other local branch", cx);
+        }
+        let placeholder = match pick {
+            BranchPick::Delete => "Delete which branch? (only if merged)",
+            BranchPick::ForceDelete => "Delete which branch, even if unmerged?",
+            BranchPick::Rebase => "Rebase the current branch onto…",
+        };
+        self.show_places(items, placeholder, window, cx);
+        self.branch_pick = Some(pick);
+    }
+
+    fn picked_branch(&mut self, name: String, cx: &mut Context<Self>) {
+        match self.branch_pick.take() {
+            Some(BranchPick::Delete) => self.git_run("Delete branch", move |r| mide_git::ops::delete_branch(r, &name, false), cx),
+            Some(BranchPick::ForceDelete) => self.git_run("Force delete branch", move |r| mide_git::ops::delete_branch(r, &name, true), cx),
+            Some(BranchPick::Rebase) => self.git_run("Rebase", move |r| mide_git::ops::rebase(r, &name), cx),
+            None => {}
+        }
+    }
+
+    fn rename_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else { return self.flash("Open a folder first (⌘O)", cx) };
+        match mide_git::ops::current_branch(&root) {
+            Ok(name) => self.prompt_name(NameAction::RenameBranch(name.clone()), "New name for this branch", &name, window, cx),
+            Err(e) => self.flash(e, cx),
+        }
+    }
+
+    /// Abort whichever of a rebase or a merge is stopped part-way.
+    fn abort_rebase_or_merge(&mut self, cx: &mut Context<Self>) {
+        self.git_run("Abort", |r| mide_git::ops::rebase_abort(r).or_else(|_| mide_git::ops::merge_abort(r)), cx);
+    }
+
+    fn show_conflicts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else { return self.flash("Open a folder first (⌘O)", cx) };
+        match mide_git::ops::conflicted_files(&root) {
+            Ok(files) if !files.is_empty() => {
+                let items = files.into_iter().map(|f| Item { choice: Choice::File(root.join(&f)), label: f, shortcut: "conflict".into() }).collect();
+                self.show_places(items, "Files with conflicts", window, cx);
+            }
+            Ok(_) => self.flash("No conflicted files", cx),
+            Err(e) => self.flash(e, cx),
+        }
+    }
+
+    fn search_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else { return self.flash("Open a folder first (⌘O)", cx) };
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { mide_git::ops::history(&root, 5000) }).await;
+            let _ = this.update_in(cx, |ws, window, cx| match result {
+                Ok(commits) if !commits.is_empty() => {
+                    let items = commits
+                        .into_iter()
+                        .map(|(hash, text)| Item { label: text, shortcut: hash[..hash.len().min(8)].to_owned(), choice: Choice::Commit(hash) })
+                        .collect();
+                    ws.show_places(items, "Search commits by message, author or date…", window, cx);
+                }
+                Ok(_) => ws.flash("No commits yet", cx),
+                Err(e) => ws.flash(e, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn open_commit(&mut self, hash: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_git_visible(true, window, cx);
+        if let Some(v) = &self.git_view {
+            v.update(cx, |v, cx| v.reveal_commit(hash, cx));
+        }
+    }
+
+    /// Stage only the selected lines (or the caret's line) of the file's changes.
+    fn stage_lines(&mut self, cx: &mut Context<Self>) {
+        let (Some(root), Some(editor)) = (self.root.clone(), self.active_editor().cloned()) else { return };
+        let (path, found, text) = {
+            let ed = editor.read(cx);
+            (ed.path.clone(), ed.changes_in_selection(), ed.buffer.text())
+        };
+        let Some((parts, base)) = found else { return self.flash("No changed lines in the selection", cx) };
+        let Some(rel) = path.and_then(|p| p.strip_prefix(&root).ok().map(|r| r.to_string_lossy().into_owned())) else {
+            return self.flash("This file is outside the project folder", cx);
+        };
+        // Last change first: applying one never moves the lines of those above it.
+        let patches: Vec<String> = parts.iter().rev().map(|c| mide_git::fileinfo::hunk_patch(&rel, &base, &text, c)).collect();
+        self.git_run("Stage lines", move |r| patches.iter().try_fold(String::new(), |_, p| mide_git::ops::stage_patch(r, p)), cx);
+    }
+
+    fn keep_conflict_side(&mut self, keep: mide_core::conflict::Keep, cx: &mut Context<Self>) {
+        let Some(editor) = self.active_editor().cloned() else { return };
+        if !editor.update(cx, |ed, cx| ed.resolve_conflict(keep, cx)) {
+            self.flash("Put the caret inside a conflict", cx);
+        }
+    }
+
+    fn next_conflict(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.active_editor().cloned() else { return };
+        if !editor.update(cx, |ed, cx| ed.goto_next_conflict(cx)) {
+            self.flash("No conflicts in this file", cx);
+        }
+    }
+
+    /// Paste the working copy's diff into the terminal session (for an agent to review). Nothing
+    /// runs until you press Enter there.
+    fn send_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else { return self.flash("Open a folder first (⌘O)", cx) };
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { mide_git::ops::working_diff(&root) }).await;
+            let _ = this.update_in(cx, |ws, window, cx| match result {
+                Ok(diff) if diff.is_empty() => ws.flash("No changes to send", cx),
+                Ok(diff) if diff.len() > 200_000 => ws.flash("The diff is too big to paste (over 200 KB)", cx),
+                Ok(diff) => ws.send_to_terminal(format!("Here is my current diff:\n```diff\n{diff}\n```\n"), false, window, cx),
+                Err(e) => ws.flash(e, cx),
+            });
+        })
+        .detach();
+    }
+
     /// Stage the changed hunk under the caret (only that hunk, not the whole file).
     fn stage_hunk(&mut self, cx: &mut Context<Self>) {
         let (Some(root), Some(editor)) = (self.root.clone(), self.active_editor().cloned()) else { return };
@@ -1186,10 +1364,15 @@ impl Workspace {
     }
 
     fn apply_name(&mut self, action: NameAction, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let NameAction::RenameBranch(old) = &action {
+            let old = old.clone();
+            return self.git_run("Rename branch", move |r| mide_git::ops::rename_branch(r, &old, &text), cx);
+        }
         let Some(rel) = Self::valid_relative(&text) else {
             return self.flash("That is not a valid name", cx);
         };
         match action {
+            NameAction::RenameBranch(_) => {}
             NameAction::NewFile(dir) => {
                 let path = dir.join(&rel);
                 if path.exists() {
@@ -2747,6 +2930,21 @@ impl Workspace {
             cmd("File: New Window", "⇧⌘N", Command::NewWindow),
             cmd("File: Open Folder in New Window…", "⌥⌘O", Command::OpenFolderInNewWindow),
             cmd("Git: Stage Hunk", "", Command::StageHunk),
+            cmd("Git: Stage Selected Lines", "", Command::StageLines),
+            cmd("Git: Search History…", "", Command::SearchHistory),
+            cmd("Git: Rename Current Branch…", "", Command::RenameBranch),
+            cmd("Git: Delete Branch…", "", Command::DeleteBranch),
+            cmd("Git: Force Delete Branch…", "", Command::ForceDeleteBranch),
+            cmd("Git: Rebase Current Branch onto…", "", Command::Rebase),
+            cmd("Git: Continue Rebase", "", Command::RebaseContinue),
+            cmd("Git: Skip Commit in Rebase", "", Command::RebaseSkip),
+            cmd("Git: Abort Rebase or Merge", "", Command::AbortRebaseOrMerge),
+            cmd("Git: Show Conflicted Files", "", Command::ConflictedFiles),
+            cmd("Conflict: Next", "", Command::NextConflict),
+            cmd("Conflict: Accept Current Change", "", Command::KeepCurrent),
+            cmd("Conflict: Accept Incoming Change", "", Command::KeepIncoming),
+            cmd("Conflict: Accept Both Changes", "", Command::KeepBoth),
+            cmd("Terminal: Send Working Diff", "", Command::SendDiff),
             cmd("Git: Revert Hunk", "", Command::RevertHunk),
             cmd("Language: Go to Definition", "F12", Command::GoToDefinition),
             cmd("Language: Go to Symbol in File…", "⌘R", Command::GoToSymbol),
@@ -2805,6 +3003,11 @@ impl Workspace {
         match choice {
             Choice::File(path) => self.open_file(&path, window, cx),
             Choice::Location(path, at) => self.go_to_place(&path, at, window, cx),
+            Choice::Branch(name) => {
+                self.picked_branch(name, cx);
+                self.focus_main(window, cx);
+            }
+            Choice::Commit(hash) => self.open_commit(hash, window, cx),
             Choice::Text(name) if self.pending_rename.is_some() => {
                 if let Some((editor, at)) = self.pending_rename.take() {
                     self.rename_to(editor, at, name, window, cx);
@@ -2844,6 +3047,21 @@ impl Workspace {
                 Command::StageHunk => self.stage_hunk(cx),
                 Command::RevertHunk => self.revert_hunk(cx),
                 Command::GoToDefinition => self.go_to_definition(window, cx),
+                Command::StageLines => self.stage_lines(cx),
+                Command::SearchHistory => self.search_history(window, cx),
+                Command::RenameBranch => self.rename_branch(window, cx),
+                Command::DeleteBranch => self.pick_branch(BranchPick::Delete, window, cx),
+                Command::ForceDeleteBranch => self.pick_branch(BranchPick::ForceDelete, window, cx),
+                Command::Rebase => self.pick_branch(BranchPick::Rebase, window, cx),
+                Command::RebaseContinue => self.git_run("Continue rebase", mide_git::ops::rebase_continue, cx),
+                Command::RebaseSkip => self.git_run("Skip commit", mide_git::ops::rebase_skip, cx),
+                Command::AbortRebaseOrMerge => self.abort_rebase_or_merge(cx),
+                Command::ConflictedFiles => self.show_conflicts(window, cx),
+                Command::NextConflict => self.next_conflict(cx),
+                Command::KeepCurrent => self.keep_conflict_side(mide_core::conflict::Keep::Current, cx),
+                Command::KeepIncoming => self.keep_conflict_side(mide_core::conflict::Keep::Incoming, cx),
+                Command::KeepBoth => self.keep_conflict_side(mide_core::conflict::Keep::Both, cx),
+                Command::SendDiff => self.send_diff(window, cx),
                 Command::GoToSymbol => self.go_to_symbol(window, cx),
                 Command::FindReferences => self.find_references(window, cx),
                 Command::RenameSymbol => self.rename_symbol(window, cx),

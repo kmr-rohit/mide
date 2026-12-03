@@ -138,6 +138,8 @@ pub struct GitView {
     root: PathBuf,
     repo: Option<Repo>,
     error: Option<String>,
+    /// A commit to select once the history has loaded (history search).
+    pending_reveal: Option<String>,
     refs: Refs,
     log: Vec<LogEntry>,
     dirty_files: usize,
@@ -200,6 +202,7 @@ impl GitView {
             root,
             repo: None,
             error: None,
+            pending_reveal: None,
             refs: Refs::default(),
             log: Vec::new(),
             dirty_files: 0,
@@ -298,6 +301,22 @@ impl GitView {
             keep.and_then(|id| self.log.iter().position(|e| e.commit.id == id).map(|i| i + wt)).unwrap_or(0)
         };
         self.select(ix, false, cx);
+        if let Some(hash) = self.pending_reveal.take() {
+            self.reveal_commit(hash, cx);
+        }
+    }
+
+    /// Select the commit with this hash and scroll to it (after loading, if still loading).
+    pub fn reveal_commit(&mut self, hash: String, cx: &mut Context<Self>) {
+        if self.loading {
+            self.pending_reveal = Some(hash);
+            return;
+        }
+        let wt = self.has_wt() as usize;
+        match self.log.iter().position(|e| e.commit.id.to_string() == hash) {
+            Some(i) => self.select(i + wt, true, cx),
+            None => self.say("That commit is older than the history shown here", true, cx),
+        }
     }
 
     fn selected_commit_id(&self) -> Option<Oid> {

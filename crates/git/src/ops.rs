@@ -262,6 +262,11 @@ pub fn history(root: &Path, limit: usize) -> Result<Vec<(String, String)>, Strin
     Ok(out.lines().filter_map(|l| l.split_once('\t')).map(|(h, t)| (h.to_owned(), t.to_owned())).collect())
 }
 
+/// Everything changed since the last commit (staged or not) in tracked files.
+pub fn working_diff(root: &Path) -> OpResult {
+    run(root, &["diff", "HEAD", "--no-color", "--no-ext-diff"], None)
+}
+
 /// Stash tracked and untracked changes.
 pub fn stash_push(root: &Path, message: &str) -> OpResult {
     if message.trim().is_empty() {

@@ -15,6 +15,7 @@ use gpui::{
     Render, ScrollWheelEvent, ShapedLine, SharedString, Style, TextRun, UTF16Selection,
     UnderlineStyle, Window, rgb,
 };
+use mide_core::conflict;
 use mide_core::search::{self, Matcher, Query};
 use mide_git::fileinfo::{self, BlameLine, Change, ChangeKind};
 use mide_core::{Buffer, Motion, Selection};
@@ -661,6 +662,50 @@ impl EditorView {
         };
         let Some(pos) = target.map(|d| d.range.start) else { return false };
         let at = self.offset_from_lsp(pos);
+        self.goto_offset(at, cx);
+        true
+    }
+
+    /// The parts of the git changes covered by the primary selection (or the caret's line), with
+    /// the staged text they differ from.
+    pub fn changes_in_selection(&self) -> Option<(Vec<Change>, Arc<String>)> {
+        let s = *self.buffer.selections().last()?;
+        let first = self.buffer.line_col(s.start()).0;
+        let (mut last, col) = self.buffer.line_col(s.end());
+        if col == 0 && last > first {
+            last -= 1; // a selection ending at the start of a line does not include it
+        }
+        let parts: Vec<Change> = self.changes.iter().filter_map(|c| fileinfo::partial_change(c, &(first..last + 1))).collect();
+        (!parts.is_empty()).then(|| (parts, self.git_base.clone().unwrap_or_default()))
+    }
+
+    fn conflicts(&self) -> Vec<conflict::Conflict> {
+        let lines: Vec<String> = (0..self.buffer.len_lines()).map(|i| self.buffer.line(i)).collect();
+        conflict::find(lines.iter().map(String::as_str))
+    }
+
+    /// Replace the conflict block around the caret with the chosen side. False if there is none.
+    pub fn resolve_conflict(&mut self, keep: conflict::Keep, cx: &mut Context<Self>) -> bool {
+        let line = self.buffer.line_col(self.buffer.selections().last().map_or(0, |s| s.head)).0;
+        let Some(c) = self.conflicts().into_iter().find(|c| c.lines.contains(&line)) else { return false };
+        let text = self.buffer.text();
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let new = conflict::resolution(&lines, &c, keep);
+        let from = self.buffer.line_start(c.lines.start);
+        let to = if c.lines.end < self.buffer.len_lines() { self.buffer.line_start(c.lines.end) } else { self.buffer.len_chars() };
+        self.edit(|b| {
+            b.replace_ranges(vec![(from..to, new)]);
+            b.set_cursor(from);
+        }, cx);
+        true
+    }
+
+    /// Move to the next conflict block, wrapping. False if there is none.
+    pub fn goto_next_conflict(&mut self, cx: &mut Context<Self>) -> bool {
+        let line = self.buffer.line_col(self.buffer.selections().last().map_or(0, |s| s.head)).0;
+        let found = self.conflicts();
+        let Some(c) = found.iter().find(|c| c.lines.start > line).or(found.first()) else { return false };
+        let at = self.buffer.line_start(c.lines.start);
         self.goto_offset(at, cx);
         true
     }

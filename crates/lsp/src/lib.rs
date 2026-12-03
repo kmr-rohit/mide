@@ -13,6 +13,7 @@ pub mod client;
 pub mod frame;
 pub mod pos;
 pub mod servers;
+pub mod sync;
 pub mod types;
 
 pub use client::{Client, Event};

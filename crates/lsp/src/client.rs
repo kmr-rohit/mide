@@ -28,6 +28,9 @@ pub enum Event {
     Exited,
 }
 
+/// The least time between two progress reports passed on to the editor.
+const PROGRESS_EVERY: Duration = Duration::from_millis(200);
+
 type Callback = Box<dyn FnOnce(Result<Value, String>) + Send>;
 
 struct Shared {
@@ -36,6 +39,8 @@ struct Shared {
     next_id: AtomicI64,
     alive: AtomicBool,
     versions: Mutex<HashMap<PathBuf, i32>>,
+    /// The text each open document has on the server, to send only what changed.
+    texts: Mutex<HashMap<PathBuf, String>>,
 }
 
 impl Shared {
@@ -78,6 +83,7 @@ impl Client {
             next_id: AtomicI64::new(1),
             alive: AtomicBool::new(true),
             versions: Mutex::new(HashMap::new()),
+            texts: Mutex::new(HashMap::new()),
         });
 
         let reader_shared = shared.clone();
@@ -156,26 +162,46 @@ impl Client {
         rx.recv_timeout(timeout).map_err(|_| format!("{method} timed out"))?
     }
 
-    // ---- documents (always sent whole: valid for every server, whatever sync kind it asked for) ----
+    // ---- documents -------------------------------------------------------------------------------
+
+    /// Does the server want ranges (`TextDocumentSyncKind.Incremental`) rather than whole documents?
+    fn incremental(&self) -> bool {
+        let sync = &self.capabilities["textDocumentSync"];
+        sync.as_u64().or_else(|| sync["change"].as_u64()) == Some(2)
+    }
 
     pub fn did_open(&self, path: &Path, language_id: &str, text: &str) {
         self.shared.versions.lock().unwrap().insert(path.to_path_buf(), 1);
+        self.shared.texts.lock().unwrap().insert(path.to_path_buf(), text.to_owned());
         self.notify(
             "textDocument/didOpen",
             json!({"textDocument": {"uri": types::uri_from_path(path), "languageId": language_id, "version": 1, "text": text}}),
         );
     }
 
+    /// The document is now `text`: send the changed range (or the whole text), nothing if unchanged.
     pub fn did_change(&self, path: &Path, text: &str) {
+        let mut texts = self.shared.texts.lock().unwrap();
+        let content = match texts.get(path) {
+            Some(old) if old == text => return,
+            Some(old) if self.incremental() => match crate::sync::change(old, text) {
+                Some((r, new)) => json!({"range": {"start": {"line": r.start.line, "character": r.start.character},
+                                                    "end": {"line": r.end.line, "character": r.end.character}}, "text": new}),
+                None => return,
+            },
+            _ => json!({"text": text}),
+        };
+        texts.insert(path.to_path_buf(), text.to_owned());
         let version = {
             let mut v = self.shared.versions.lock().unwrap();
             let n = v.entry(path.to_path_buf()).or_insert(1);
             *n += 1;
             *n
         };
+        // Sent while `texts` is still locked, so changes reach the server in the order they were diffed.
         self.notify(
             "textDocument/didChange",
-            json!({"textDocument": {"uri": types::uri_from_path(path), "version": version}, "contentChanges": [{"text": text}]}),
+            json!({"textDocument": {"uri": types::uri_from_path(path), "version": version}, "contentChanges": [content]}),
         );
     }
 
@@ -185,6 +211,7 @@ impl Client {
 
     pub fn did_close(&self, path: &Path) {
         self.shared.versions.lock().unwrap().remove(path);
+        self.shared.texts.lock().unwrap().remove(path);
         self.notify("textDocument/didClose", json!({"textDocument": {"uri": types::uri_from_path(path)}}));
     }
 
@@ -238,6 +265,8 @@ impl Drop for Client {
 /// notifications to `on_event`.
 fn reader(shared: Arc<Shared>, mut r: BufReader<std::process::ChildStdout>, on_event: impl Fn(Event)) {
     let mut progress: HashSet<String> = HashSet::new();
+    // Servers send hundreds of progress reports a second while indexing; the status bar needs a few.
+    let mut last_progress: Option<std::time::Instant> = None;
     while let Ok(Some(msg)) = read_message(&mut r) {
         let id = msg.get("id");
         let method = msg.get("method").and_then(Value::as_str);
@@ -283,11 +312,15 @@ fn reader(shared: Arc<Shared>, mut r: BufReader<std::process::ChildStdout>, on_e
                             if let Some(p) = v["percentage"].as_u64() {
                                 text = format!("{text} {p}%");
                             }
-                            on_event(Event::Progress(Some(text.trim().to_owned())));
+                            if last_progress.is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) {
+                                last_progress = Some(std::time::Instant::now());
+                                on_event(Event::Progress(Some(text.trim().to_owned())));
+                            }
                         }
                         Some("end") => {
                             progress.remove(&token);
                             if progress.is_empty() {
+                                last_progress = None;
                                 on_event(Event::Progress(None));
                             }
                         }

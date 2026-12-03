@@ -161,3 +161,44 @@ fn rust_analyzer_reports_a_type_error_and_finds_a_definition() {
     assert_eq!(locs[0].range.start.line, 0, "helper is defined on the first line");
     client.shutdown();
 }
+
+/// What the editor does when you save a file with a type error: `cargo check` has to report it.
+#[test]
+#[ignore]
+fn rust_analyzer_reports_a_type_error_after_save() {
+    let spec = servers::spec_for("Rust").unwrap();
+    let Some((program, args)) = servers::resolve(&spec) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n").unwrap();
+    let main = root.join("src/main.rs");
+    std::fs::write(&main, "fn main() {}\n").unwrap();
+
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let client = Client::start(&program, args, &root, &servers::extended_path(), Duration::from_secs(60), move |e| {
+        let _ = tx.lock().unwrap().send(e);
+    })
+    .expect("rust-analyzer starts");
+    client.did_open(&main, "rust", "fn main() {}\n");
+    std::thread::sleep(Duration::from_secs(8)); // let the first load and check finish on the clean file
+
+    let broken = "fn main() {\n    let x: i32 = \"not a number\";\n}\n";
+    client.did_change(&main, broken);
+    std::fs::write(&main, broken).unwrap();
+    client.did_save(&main);
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(90);
+    let mut seen = Vec::new();
+    while std::time::Instant::now() < deadline {
+        if let Ok(Event::Diagnostics { path, diagnostics }) = rx.recv_timeout(Duration::from_secs(5)) {
+            if path == main && diagnostics.iter().any(|d| d.message.contains("mismatched types")) {
+                client.shutdown();
+                return;
+            }
+            seen.push((path, diagnostics));
+        }
+    }
+    panic!("no type error after save; saw {seen:?}");
+}

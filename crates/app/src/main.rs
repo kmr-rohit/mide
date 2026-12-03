@@ -258,6 +258,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-space", TriggerCompletion, ed),
         KeyBinding::new("cmd-i", ShowHover, ed),
         KeyBinding::new("alt-z", ToggleWrap, None),
+        KeyBinding::new("cmd-alt-\\", SplitEditor, None),
         KeyBinding::new("cmd-alt-[", ToggleFold, ed),
         KeyBinding::new("cmd-alt-]", UnfoldAll, ed),
         KeyBinding::new("escape", EditorEscape, ed),

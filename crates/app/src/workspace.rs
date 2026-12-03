@@ -38,7 +38,7 @@ use crate::search_view::{SearchEvent, SearchView};
 
 actions!(
     workspace,
-    [Save, SaveAs, NewFile, FindInFiles, NewWindow, OpenFolderInNewWindow, SendSelectionToTerminal, SendPathToTerminal, StageHunk, RevertHunk, NextChange, PrevChange, GoToDefinition, GoToSymbol, FindReferences, RenameSymbol, ShowProblems, NextProblem, PrevProblem, CloseTab, NextTab, PrevTab, Quit, ToggleGit, OpenFolder, QuickOpen, CommandPalette, ToggleTerminal, NewTerminal, ToggleSidebar, CloseFolder, ToggleTheme, GotoLine, ZoomIn, ZoomOut, ZoomReset, SplitTerminal, ToggleWrap, ToggleMinimap]
+    [Save, SaveAs, NewFile, FindInFiles, NewWindow, OpenFolderInNewWindow, SendSelectionToTerminal, SendPathToTerminal, StageHunk, RevertHunk, NextChange, PrevChange, GoToDefinition, GoToSymbol, FindReferences, RenameSymbol, ShowProblems, NextProblem, PrevProblem, CloseTab, NextTab, PrevTab, Quit, ToggleGit, OpenFolder, QuickOpen, CommandPalette, ToggleTerminal, NewTerminal, ToggleSidebar, CloseFolder, ToggleTheme, GotoLine, ZoomIn, ZoomOut, ZoomReset, SplitTerminal, ToggleWrap, ToggleMinimap, SplitEditor]
 );
 
 /// Payload for dragging the terminal panel by its header to another dock.
@@ -188,6 +188,8 @@ pub struct Workspace {
     branch_pick: Option<BranchPick>,
     /// Two sessions shown side by side whenever either is the active one.
     term_split: Option<(EntityId, EntityId)>,
+    /// With a split editor: the tab in the pane that is not active, and whether that pane is on the left.
+    other_pane: Option<(EntityId, bool)>,
     root: Option<PathBuf>,
     tree: Option<FileTree>,
     recent: Vec<PathBuf>,
@@ -246,6 +248,7 @@ impl Workspace {
             pending_rename: None,
             branch_pick: None,
             term_split: None,
+            other_pane: None,
             root: None,
             tree: None,
             recent: recent::load(),
@@ -1620,6 +1623,7 @@ impl Workspace {
             EditorEvent::TextChanged => ws.lsp_changed(ed, cx),
             EditorEvent::Saved => ws.lsp_saved(ed, cx),
             EditorEvent::CmdClick(at) => ws.cmd_click(ed, *at, window, cx),
+            EditorEvent::Focused => ws.pane_focused(ed, window, cx),
             EditorEvent::CompletionWanted(seq) => ws.request_completions(ed, *seq, cx),
             EditorEvent::HoverWanted(at) => ws.request_hover(ed, *at, cx),
         })
@@ -1651,6 +1655,12 @@ impl Workspace {
     fn activate(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         if i >= self.tabs.len() {
             return;
+        }
+        // Choosing the file shown in the other pane swaps the two, so both stay on screen.
+        if let Some((other, left)) = self.other_pane {
+            if other == self.tabs[i].entity_id() && i != self.active {
+                self.other_pane = self.tabs.get(self.active).map(|t| (t.entity_id(), left));
+            }
         }
         self.active = i;
         self.tabs_scroll.scroll_to_item(i);
@@ -1702,6 +1712,54 @@ impl Workspace {
             self.activate(self.active, window, cx);
         }
         cx.notify();
+    }
+
+    // ---- split panes -----------------------------------------------------------------------
+
+    /// ⌥⌘\\: show a second file beside this one; again to go back to one pane.
+    fn split_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.other_pane.take().is_some() {
+            return cx.notify();
+        }
+        if self.tabs.len() < 2 {
+            return self.flash("Open a second file to split the view", cx);
+        }
+        let current = self.tabs[self.active].entity_id();
+        let next = if self.active > 0 { self.active - 1 } else { 1 };
+        // The current file moves to the right; its neighbour takes the focus on the left.
+        self.other_pane = Some((current, false));
+        self.active = next;
+        self.activate(next, window, cx);
+    }
+
+    /// A click in the other pane makes it the active one, without moving either file.
+    fn pane_focused(&mut self, editor: &Entity<EditorView>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((other, left)) = self.other_pane else { return };
+        if other != editor.entity_id() {
+            return;
+        }
+        let Some(i) = self.tabs.iter().position(|t| t.entity_id() == other) else { return };
+        self.other_pane = self.tabs.get(self.active).map(|t| (t.entity_id(), !left));
+        self.active = i;
+        self.activate(i, window, cx);
+    }
+
+    /// The editor area: one pane, or two side by side.
+    fn render_editors(&self) -> Option<gpui::Div> {
+        let active = self.active_editor()?;
+        let other = self
+            .other_pane
+            .and_then(|(id, left)| Some((self.tabs.iter().find(|t| t.entity_id() == id && id != active.entity_id())?, left)));
+        let pane = |ed: &Entity<EditorView>| div().flex_1().min_w_0().h_full().child(ed.clone());
+        Some(match other {
+            None => div().flex_1().min_h_0().child(active.clone()),
+            Some((other, left)) => {
+                let focused = pane(active).border_t_2().border_color(rgb(ui().accent));
+                let rest = pane(other).border_t_2().border_color(rgb(ui().pane_border));
+                let (first, second) = if left { (rest, focused) } else { (focused, rest) };
+                div().flex_1().min_h_0().flex().child(first).child(div().w(px(1.)).h_full().bg(rgb(ui().pane_border))).child(second)
+            }
+        })
     }
 
     // ---- language servers ----------------------------------------------------------------
@@ -3057,6 +3115,7 @@ impl Workspace {
             cmd("View: Toggle Light/Dark Theme", "⌘⌥T", Command::ToggleTheme),
             cmd("View: Toggle Soft Wrap", "⌥Z", Command::ToggleWrap),
             cmd("View: Toggle Minimap", "", Command::ToggleMinimap),
+            cmd("View: Split Editor / Unsplit", "⌥⌘\\", Command::SplitEditor),
             cmd("View: Fold / Unfold Block", "⌥⌘[", Command::ToggleFold),
             cmd("View: Unfold All", "⌥⌘]", Command::UnfoldAll),
             cmd("View: Zoom In", "⌘+", Command::ZoomIn),
@@ -3203,6 +3262,7 @@ impl Workspace {
                 Command::ToggleTheme => self.toggle_theme(&ToggleTheme, window, cx),
                 Command::ToggleWrap => self.toggle_wrap(cx),
                 Command::ToggleMinimap => self.toggle_minimap(cx),
+                Command::SplitEditor => self.split_editor(window, cx),
                 Command::ToggleFold => {
                     if let Some(ed) = self.active_editor().cloned() {
                         ed.update(cx, |ed, cx| ed.toggle_fold(cx));
@@ -3706,8 +3766,8 @@ impl Render for Workspace {
 
         let (left, right) = self.status_text(cx);
         let problems = self.active_editor().map(|e| self.lsp_status(e.read(cx))).unwrap_or_default();
-        let editor_area = match self.active_editor() {
-            Some(ed) => div().flex_1().min_h_0().child(ed.clone()),
+        let editor_area = match self.render_editors() {
+            Some(panes) => panes,
             None => div()
                 .flex_1()
                 .flex()
@@ -3817,6 +3877,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &SplitTerminal, window, cx| this.split_terminal(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleWrap, _, cx| this.toggle_wrap(cx)))
             .on_action(cx.listener(|this, _: &ToggleMinimap, _, cx| this.toggle_minimap(cx)))
+            .on_action(cx.listener(|this, _: &SplitEditor, window, cx| this.split_editor(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(Some(1.0), cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(Some(-1.0), cx)))
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(None, cx)))

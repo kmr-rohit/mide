@@ -1445,6 +1445,7 @@ impl EditorView {
 
     fn on_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle);
+        cx.emit(EditorEvent::Focused);
         self.close_popups(cx);
         if let Some(left) = self.minimap_left() {
             let x = f32::from(e.position.x);
@@ -1635,6 +1636,8 @@ pub enum EditorEvent {
     Saved,
     /// ⌘-click at this char offset: go to the definition there, or add a cursor if there is no language server.
     CmdClick(usize),
+    /// Clicked into: with split panes, this becomes the active editor.
+    Focused,
     /// Ask the language server for completions; answer with `show_completions` and this number.
     CompletionWanted(u64),
     /// Ask the language server to document the symbol at this offset (`show_hover`).

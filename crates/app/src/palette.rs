@@ -52,6 +52,7 @@ pub enum Command {
     SplitTerminal,
     ToggleWrap,
     ToggleMinimap,
+    SplitEditor,
     ToggleFold,
     UnfoldAll,
     NextProblem,

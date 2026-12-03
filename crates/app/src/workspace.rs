@@ -1529,7 +1529,7 @@ impl Workspace {
         let Some(path) = ed.path.clone() else { return };
         let Some((key, spec)) = lsp::Hub::key_for(&path, self.root.as_deref(), &ed.syntax_name) else { return };
         let Some(text) = ed.lsp_text() else { return };
-        self.lsp.ensure_started(&key, &spec);
+        self.lsp.ensure_started(&key, &spec, self.config.server_overrides.get(spec.key));
         // While the server is still starting, `on_lsp` opens every file once it is ready.
         if let Some(client) = self.lsp.client(&key) {
             if client.is_open(&path) {

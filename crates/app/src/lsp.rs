@@ -15,6 +15,8 @@ use mide_lsp::servers::{self, Spec};
 use mide_lsp::types::Position;
 use mide_lsp::{Client, Diagnostic, Event, TextEdit};
 
+use crate::config::ServerDef;
+
 /// A server is identified by the project folder it runs in and its language family.
 pub type Key = (PathBuf, &'static str);
 
@@ -72,18 +74,26 @@ impl Hub {
     }
 
     /// Start the server for `key` unless one is running, starting, or has already failed.
-    pub fn ensure_started(&mut self, key: &Key, spec: &Spec) {
+    pub fn ensure_started(&mut self, key: &Key, spec: &Spec, custom: Option<&ServerDef>) {
         if self.slots.contains_key(key) {
             return;
         }
         self.slots.insert(key.clone(), Slot::Starting);
-        let (tx, key, spec) = (self.tx.clone(), key.clone(), spec.clone());
+        let (tx, key, spec, custom) = (self.tx.clone(), key.clone(), spec.clone(), custom.cloned());
         std::thread::spawn(move || {
-            let result = match servers::resolve(&spec) {
-                None => Err(format!("No language server for {}: {}", spec.key, spec.hint)),
+            let found: Option<(PathBuf, Vec<String>)> = match &custom {
+                Some(c) => program_for(&c.command).map(|p| (p, c.args.clone())),
+                None => servers::resolve(&spec).map(|(p, a)| (p, a.iter().map(|s| (*s).to_owned()).collect())),
+            };
+            let result = match found {
+                None => Err(match &custom {
+                    Some(c) => format!("The configured {} language server “{}” was not found", spec.key, c.command),
+                    None => format!("No language server for {}: {}", spec.key, spec.hint),
+                }),
                 Some((program, args)) => {
+                    let args: Vec<&str> = args.iter().map(String::as_str).collect();
                     let (events, ev_key) = (tx.clone(), key.clone());
-                    Client::start(&program, args, &key.0, &servers::extended_path(), Duration::from_secs(60), move |e| {
+                    Client::start(&program, &args, &key.0, &servers::extended_path(), Duration::from_secs(60), move |e| {
                         let _ = events.send_blocking(Msg::Event(ev_key.clone(), e));
                     })
                     .map(Arc::new)
@@ -156,6 +166,19 @@ impl Hub {
         use mide_lsp::Severity;
         let count = |sev| self.diagnostics.values().flatten().filter(|d| d.severity == sev).count();
         (count(Severity::Error), count(Severity::Warning))
+    }
+}
+
+/// The program a config's `command` names: a path (`~` allowed), or a name found where tools install.
+fn program_for(command: &str) -> Option<PathBuf> {
+    let expanded = match (command.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(command),
+    };
+    if expanded.components().count() > 1 {
+        expanded.is_file().then_some(expanded)
+    } else {
+        servers::find_in(command, &servers::search_dirs())
     }
 }
 
@@ -253,7 +276,7 @@ mod tests {
         assert!(!hub.is_starting(&key));
         // ensure_started is a no-op for a failed slot (no thread, no message).
         let spec = servers::spec_for("Rust").unwrap();
-        hub.ensure_started(&key, &spec);
+        hub.ensure_started(&key, &spec, None);
         assert!(!hub.is_starting(&key));
     }
 

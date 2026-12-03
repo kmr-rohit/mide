@@ -67,6 +67,16 @@ pub struct ConfigFile {
     project: ProjectSection,
     /// `[profile.NAME]` tables: work/personal environments (see profile.rs).
     profile: std::collections::BTreeMap<String, crate::profile::ProfileDef>,
+    /// `[language_server.NAME]` tables: which program to run for a language family.
+    language_server: std::collections::BTreeMap<String, ServerDef>,
+}
+
+/// A language server chosen in the config instead of the built-in default.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ServerDef {
+    pub command: String,
+    pub args: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -83,6 +93,8 @@ pub struct Config {
     pub restore_session: bool,
     /// Start language servers found on this Mac (rust-analyzer, gopls, ...). Default: on.
     pub language_servers: bool,
+    /// Servers named in the config, by language family ("rust", "typescript", "python", ...).
+    pub server_overrides: std::collections::BTreeMap<String, ServerDef>,
     pub profiles: Vec<Profile>,
     /// Work/personal profiles that switch git identity, kubeconfig and other environment.
     pub env_profiles: Vec<crate::profile::ProfileDef>,
@@ -217,6 +229,7 @@ impl Config {
             keep_open_on_switch: false,
             restore_session: true,
             language_servers: true,
+            server_overrides: Default::default(),
             profiles,
             env_profiles: Vec::new(),
             default_profile: None,
@@ -250,6 +263,7 @@ impl Config {
         if let Some(restore) = file.workspace.restore_session {
             self.restore_session = restore;
         }
+        self.server_overrides.extend(file.language_server.into_iter().filter(|(_, d)| !d.command.trim().is_empty()));
         if let Some(on) = file.workspace.language_servers {
             self.language_servers = on;
         }
@@ -296,9 +310,10 @@ impl ConfigFile {
     /// Drop everything that would run a program (profiles and auto-started sessions).
     /// Returns whether anything was dropped.
     fn strip_commands(&mut self) -> bool {
-        let had = !self.terminal.profile.is_empty() || !self.profile.is_empty() || self.project.open_terminals.as_ref().is_some_and(|o| !o.is_empty());
+        let had = !self.terminal.profile.is_empty() || !self.profile.is_empty() || !self.language_server.is_empty() || self.project.open_terminals.as_ref().is_some_and(|o| !o.is_empty());
         self.terminal.profile.clear();
         self.profile.clear();
+        self.language_server.clear();
         self.project.open_terminals = None;
         had
     }
@@ -428,6 +443,12 @@ scrollback = 10000
 # color = "#e5484d"
 # folders = ["~/work"]
 # env = { AWS_PROFILE = "work", OCI_CLI_PROFILE = "WORK" }
+
+# Use another program for a language's server. The names are rust, typescript, python, go,
+# clangd, zig, swift and bash. In a project's .mide/config.toml this needs the folder to be trusted.
+# [language_server.python]
+# command = "pylsp"
+# args = []
 
 [project]
 # profile = "work"        # use this one of your profiles for this folder
@@ -625,6 +646,17 @@ mod tests {
         let b = Tools { claude: false, copilot: Copilot::Gh };
         assert_eq!(a.or(b), Tools { claude: true, copilot: Copilot::Gh });
         assert_eq!(b.or(Tools { claude: false, copilot: Copilot::Standalone }).copilot, Copilot::Standalone);
+    }
+
+    #[test]
+    fn language_servers_can_be_replaced_but_not_by_an_untrusted_folder() {
+        let text = "[language_server.python]\ncommand = \"pylsp\"\nargs = [\"-v\"]\n[language_server.go]\ncommand = \" \"\n";
+        let c = Config::defaults(Tools::default()).merged(parse(text).unwrap());
+        assert_eq!(c.server_overrides["python"], ServerDef { command: "pylsp".into(), args: vec!["-v".into()] });
+        assert!(!c.server_overrides.contains_key("go"), "an empty command is ignored");
+        let mut untrusted = parse(text).unwrap();
+        assert!(untrusted.strip_commands());
+        assert!(Config::defaults(Tools::default()).merged(untrusted).server_overrides.is_empty());
     }
 
     #[test]

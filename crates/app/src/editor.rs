@@ -13,15 +13,17 @@ use gpui::{
     Focusable, Font, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId,
     IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     Render, ScrollWheelEvent, ShapedLine, SharedString, Style, TextRun, UTF16Selection,
-    UnderlineStyle, Window,
+    UnderlineStyle, Window, rgb,
 };
 use mide_core::search::{self, Matcher, Query};
 use mide_git::fileinfo::{self, BlameLine, Change, ChangeKind};
 use mide_core::{Buffer, Motion, Selection};
-use mide_lsp::{pos as lsp_pos, types::Position as LspPos, Diagnostic, Severity};
+use mide_lsp::{pos as lsp_pos, types::Position as LspPos, CompletionItem, Diagnostic, Severity};
 use mide_syntax::{DocHighlighter, Rgb, Span, Syntaxes, Theme};
 
+use crate::completion::{self, Menu};
 use crate::find_bar::{FindBar, FindEvent};
+use crate::theme::ui;
 use crate::fonts;
 use crate::perf;
 
@@ -39,7 +41,7 @@ actions!(
         Find, FindReplace, FindNext, FindPrev, UseSelectionForFind,
         SelectLine, DuplicateLine, DeleteLine, MoveLineUp, MoveLineDown, JoinLines,
         IndentLines, OutdentLines, ToggleComment, InsertLineAfter, InsertLineBefore,
-        AddNextOccurrence, SelectAllOccurrences,
+        AddNextOccurrence, SelectAllOccurrences, TriggerCompletion, ShowHover, EditorEscape,
     ]
 );
 
@@ -242,6 +244,14 @@ pub struct EditorView {
     find_gen: u64,
     /// What the language server reports for this file, sorted by position.
     pub diagnostics: Arc<Vec<Diagnostic>>,
+    /// The completion menu, when open.
+    completion: Option<Menu>,
+    /// Counts completion requests; an answer to an old one is ignored.
+    completion_seq: u64,
+    /// Documentation shown at a char offset.
+    hover: Option<(Arc<String>, usize)>,
+    /// The offset the mouse is resting on, and a counter that restarts the dwell timer.
+    mouse_rest: (Option<usize>, u64),
     /// Set when an input arrives; cleared at the end of the paint it causes.
     last_input: Option<Instant>,
 }
@@ -289,6 +299,10 @@ impl EditorView {
             find_origin: 0,
             find_gen: 0,
             diagnostics: Arc::new(Vec::new()),
+            completion: None,
+            completion_seq: 0,
+            hover: None,
+            mouse_rest: (None, 0),
             last_input: None,
         }
     }
@@ -600,9 +614,23 @@ impl EditorView {
 
     /// The char offset for a server position, clamped into the document.
     pub fn offset_from_lsp(&self, p: LspPos) -> usize {
-        let line = (p.line as usize).min(self.buffer.len_lines().saturating_sub(1));
-        let col = lsp_pos::utf16_to_char(&self.buffer.line(line), p.character as usize);
-        self.buffer.offset_of(line, col)
+        crate::lsp::offset_in(&self.buffer, p)
+    }
+
+    /// Apply a server's edits (a rename) as one undo step.
+    pub fn apply_lsp_edits(&mut self, edits: &[mide_lsp::TextEdit], cx: &mut Context<Self>) {
+        let ranges = crate::lsp::edit_ranges(&self.buffer, edits);
+        self.edit(|b| b.replace_ranges(ranges), cx);
+    }
+
+    /// The identifier around the caret.
+    pub fn word_at_caret(&self) -> String {
+        let head = self.buffer.selections().last().map_or(0, |s| s.head);
+        let (line, col) = self.buffer.line_col(head);
+        let chars: Vec<char> = self.buffer.line(line).chars().collect();
+        let from = chars[..col.min(chars.len())].iter().rev().take_while(|&&c| completion::is_word(c)).count();
+        let to = chars[col.min(chars.len())..].iter().take_while(|&&c| completion::is_word(c)).count();
+        chars[col - from..(col + to).min(chars.len())].iter().collect()
     }
 
     /// Where the primary caret is, for language server requests.
@@ -658,6 +686,178 @@ impl EditorView {
         self.touched(cx);
     }
 
+    // ---- completion and hover --------------------------------------------------
+
+    /// The single bare caret completion works with, and where its word starts.
+    fn completion_spot(&self) -> Option<(usize, usize)> {
+        let sels = self.buffer.selections();
+        let [s] = sels else { return None };
+        if !s.is_empty() || !self.show_gutter {
+            return None;
+        }
+        let (line, col) = self.buffer.line_col(s.head);
+        let before: Vec<char> = self.buffer.line(line).chars().take(col).collect();
+        let word = before.iter().rev().take_while(|&&c| completion::is_word(c)).count();
+        Some((s.head - word, s.head))
+    }
+
+    fn want_completions(&mut self, cx: &mut Context<Self>) {
+        self.completion_seq += 1;
+        cx.emit(EditorEvent::CompletionWanted(self.completion_seq));
+    }
+
+    /// A character was typed: narrow the open menu, or ask for one.
+    fn completion_after_typing(&mut self, typed: char, cx: &mut Context<Self>) {
+        if !(completion::is_word(typed) || matches!(typed, '.' | ':' | '>')) {
+            self.completion = None;
+            return;
+        }
+        let Some((_, head)) = self.completion_spot() else { return };
+        let (line, col) = self.buffer.line_col(head);
+        let before: String = self.buffer.line(line).chars().take(col).collect();
+        if !completion::is_word(typed) {
+            self.completion = None;
+        }
+        if self.completion.is_none() && completion::should_trigger(&before) {
+            self.want_completions(cx);
+        }
+    }
+
+    /// Keep the open menu in step with the text, or close it.
+    fn refresh_completion(&mut self) {
+        let spot = self.completion_spot();
+        if let Some(menu) = self.completion.as_mut() {
+            let keep = match spot {
+                Some((start, head)) if start == menu.start => menu.refilter(&self.buffer.slice(start, head)),
+                _ => false,
+            };
+            if !keep {
+                self.completion = None;
+            }
+        }
+    }
+
+    /// The server's answer to `CompletionWanted(seq)`.
+    pub fn show_completions(&mut self, seq: u64, items: Vec<CompletionItem>, cx: &mut Context<Self>) {
+        if seq != self.completion_seq {
+            return;
+        }
+        let Some((start, head)) = self.completion_spot() else { return };
+        self.completion = Menu::new(items, start, &self.buffer.slice(start, head));
+        self.hover = None;
+        cx.notify();
+    }
+
+    fn accept_completion(&mut self, cx: &mut Context<Self>) {
+        let Some(menu) = self.completion.take() else { return };
+        let Some((start, head)) = self.completion_spot() else { return };
+        let item = menu.current();
+        // The server may want more than the word replaced (but never past the caret, or another line).
+        let from = item
+            .replace
+            .map(|r| self.offset_from_lsp(r.start))
+            .filter(|&o| o <= head && self.buffer.line_col(o).0 == self.buffer.line_col(head).0)
+            .unwrap_or(start);
+        let text = item.insert_text.clone();
+        self.edit(|b| {
+            b.set_selections(vec![Selection::new(from, head)]);
+            b.insert(&text);
+        }, cx);
+    }
+
+    pub fn show_hover(&mut self, offset: usize, text: String, cx: &mut Context<Self>) {
+        let clean: Vec<&str> = text.lines().filter(|l| !l.trim_start().starts_with("```")).collect();
+        let clean = clean.join("\n").trim().to_owned();
+        if !clean.is_empty() && self.completion.is_none() {
+            self.hover = Some((Arc::new(clean), offset.min(self.buffer.len_chars())));
+            cx.notify();
+        }
+    }
+
+    fn close_popups(&mut self, cx: &mut Context<Self>) -> bool {
+        let had = self.completion.take().is_some() | self.hover.take().is_some();
+        self.completion_seq += 1;
+        self.mouse_rest = (None, self.mouse_rest.1 + 1);
+        if had {
+            cx.notify();
+        }
+        had
+    }
+
+    /// The mouse rests over `offset` (or left the text): after a pause, ask for documentation.
+    fn mouse_rests_on(&mut self, offset: Option<usize>, cx: &mut Context<Self>) {
+        if self.mouse_rest.0 == offset {
+            return;
+        }
+        self.mouse_rest = (offset, self.mouse_rest.1 + 1);
+        if self.hover.take().is_some() {
+            cx.notify();
+        }
+        let Some(offset) = offset else { return };
+        let generation = self.mouse_rest.1;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(600)).await;
+            let _ = this.update(cx, |ed, cx| {
+                if ed.mouse_rest.1 == generation && ed.completion.is_none() {
+                    cx.emit(EditorEvent::HoverWanted(offset));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The menu or documentation box, placed by the text it belongs to.
+    fn render_popup(&self) -> Option<gpui::Div> {
+        let anchor = self.completion.as_ref().map(|m| m.start).or_else(|| self.hover.as_ref().map(|h| h.1))?;
+        let l = self.layout.as_ref()?;
+        let (x, line) = self.x_for_offset(anchor)?;
+        let lh = fonts::line_height();
+        let u = ui();
+        let top = (line as f32) * lh - self.scroll_y;
+        let height = f32::from(l.bounds.size.height);
+        let rows = match &self.completion {
+            Some(m) => m.visible().count() as f32,
+            None => self.hover.as_ref()?.0.lines().count().min(16) as f32,
+        };
+        let wanted = rows * lh + 12.0;
+        // Below the line, or above it when there is no room.
+        let y = if top + lh + wanted <= height || top < wanted { top + lh } else { top - wanted };
+        let left = f32::from(x - l.bounds.left()).clamp(0.0, (f32::from(l.bounds.size.width) - 460.0).max(0.0));
+        let panel = div()
+            .absolute()
+            .left(px(left))
+            .top(px(y))
+            .w(px(460.))
+            .py(px(4.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(rgb(u.pal_border))
+            .bg(rgb(u.pal_bg))
+            .shadow_lg()
+            .text_color(rgb(u.pal_text))
+            .text_size(px(fonts::editor_size()))
+            .font_family(fonts::editor_family())
+            .occlude();
+        Some(match &self.completion {
+            Some(m) => panel.children(m.visible().map(|(on, item)| {
+                div()
+                    .h(px(lh))
+                    .px(px(8.))
+                    .flex()
+                    .justify_between()
+                    .gap(px(12.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .when(on, |d| d.bg(rgb(u.accent)).text_color(rgb(u.on_accent)))
+                    .child(item.label.clone())
+                    .child(div().overflow_hidden().text_color(rgb(if on { u.on_accent } else { u.pal_muted })).child(item.detail.clone().unwrap_or_default()))
+            })),
+            None => panel.px(px(8.)).children(self.hover.as_ref()?.0.lines().take(16).map(|line| {
+                div().min_h(px(lh)).overflow_hidden().whitespace_nowrap().child(line.to_owned())
+            })),
+        })
+    }
+
     // ---- change bookkeeping --------------------------------------------------
 
     fn after_edit(&mut self, cx: &mut Context<Self>) {
@@ -671,6 +871,8 @@ impl EditorView {
             self.recompute_find(false, cx); // the matches moved with the text
         }
         cx.emit(EditorEvent::TextChanged);
+        self.hover = None;
+        self.refresh_completion();
         self.touched(cx);
     }
 
@@ -898,6 +1100,13 @@ impl EditorView {
     }
 
     fn do_move(&mut self, m: Motion, extend: bool, cx: &mut Context<Self>) {
+        // With the completion menu open, up and down move through it.
+        if let (Some(menu), Motion::Up(1) | Motion::Down(1), false) = (self.completion.as_mut(), m, extend) {
+            menu.step(matches!(m, Motion::Down(_)));
+            cx.notify();
+            return;
+        }
+        self.close_popups(cx);
         self.marked = None;
         self.buffer.move_selections(m, extend);
         self.touched(cx);
@@ -979,6 +1188,7 @@ impl EditorView {
 
     fn on_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle);
+        self.close_popups(cx);
         if let (Some((top, _track, at, thumb, _)), Some(l)) = (self.scrollbar(), self.layout.as_ref()) {
             if f32::from(e.position.x) >= f32::from(l.bounds.right()) - SCROLLBAR_W - 2.0 {
                 let y = f32::from(e.position.y) - top;
@@ -1044,6 +1254,10 @@ impl EditorView {
             return;
         }
         if !self.selecting {
+            let over_word = self
+                .offset_for_point(e.position)
+                .filter(|&o| o < self.buffer.len_chars() && completion::is_word(self.buffer.rope().char(o)));
+            self.mouse_rests_on(over_word, cx);
             return;
         }
         if let Some(off) = self.offset_for_point(e.position) {
@@ -1053,6 +1267,7 @@ impl EditorView {
     }
 
     fn on_scroll(&mut self, e: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.close_popups(cx);
         let d = e.delta.pixel_delta(px(fonts::line_height()));
         self.scroll_y -= f32::from(d.y);
         self.scroll_x -= f32::from(d.x);
@@ -1152,6 +1367,10 @@ pub enum EditorEvent {
     Saved,
     /// ⌘-click at this char offset: go to the definition there, or add a cursor if there is no language server.
     CmdClick(usize),
+    /// Ask the language server for completions; answer with `show_completions` and this number.
+    CompletionWanted(u64),
+    /// Ask the language server to document the symbol at this offset (`show_hover`).
+    HoverWanted(usize),
 }
 
 impl gpui::EventEmitter<EditorEvent> for EditorView {}
@@ -1217,7 +1436,8 @@ impl EntityInputHandler for EditorView {
                     if !b.type_char(c) {
                         b.insert(&text);
                     }
-                }, cx)
+                }, cx);
+                self.completion_after_typing(c, cx);
             }
             _ => self.edit(|b| b.insert(&text), cx),
         }
@@ -1334,7 +1554,28 @@ impl Render for EditorView {
             .on_action(cx.listener(|this, _: &DeleteWordBackward, _, cx| {
                 this.edit(|b| b.delete_word_backward(), cx)
             }))
+            .on_action(cx.listener(|this, _: &TriggerCompletion, _, cx| this.want_completions(cx)))
+            .on_action(cx.listener(|this, _: &ShowHover, _, cx| {
+                let at = this.buffer.selections().last().map_or(0, |s| s.head);
+                cx.emit(EditorEvent::HoverWanted(at));
+            }))
+            .on_action(cx.listener(|this, _: &EditorEscape, _, cx| {
+                if this.close_popups(cx) {
+                    return;
+                }
+                // Otherwise Escape drops extra cursors.
+                if this.buffer.selections().len() > 1 {
+                    let head = this.buffer.selections().last().map_or(0, |s| s.head);
+                    this.buffer.set_cursor(head);
+                    this.touched(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
             .on_action(cx.listener(|this, _: &Newline, _, cx| {
+                if this.completion.is_some() {
+                    return this.accept_completion(cx);
+                }
                 // Python and YAML open a block after a trailing colon.
                 let colon = matches!(this.syntax_name.as_str(), "Python" | "YAML");
                 if this.show_gutter {
@@ -1344,6 +1585,9 @@ impl Render for EditorView {
                 }
             }))
             .on_action(cx.listener(|this, _: &Tab, _, cx| {
+                if this.completion.is_some() {
+                    return this.accept_completion(cx);
+                }
                 // Tab with several lines selected indents them; otherwise it types a tab stop.
                 if this.buffer.selection_spans_lines() {
                     this.edit(|b| { let n = b.indent().width(); b.indent_lines(n) }, cx)
@@ -1425,6 +1669,7 @@ impl Render for EditorView {
             .relative()
             .child(editor)
             .children(thumb)
+            .children(self.render_popup())
             .children(self.find_bar.clone().map(|bar| div().absolute().top(px(8.)).right(px(18.)).child(bar)))
     }
 }

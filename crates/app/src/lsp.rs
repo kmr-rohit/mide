@@ -10,8 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use mide_core::Buffer;
 use mide_lsp::servers::{self, Spec};
-use mide_lsp::{Client, Diagnostic, Event};
+use mide_lsp::types::Position;
+use mide_lsp::{Client, Diagnostic, Event, TextEdit};
 
 /// A server is identified by the project folder it runs in and its language family.
 pub type Key = (PathBuf, &'static str);
@@ -132,6 +134,14 @@ impl Hub {
         }
     }
 
+    /// Every reported problem, errors first, then by file and line.
+    pub fn all_problems(&self) -> Vec<(PathBuf, Diagnostic)> {
+        let mut all: Vec<(PathBuf, Diagnostic)> =
+            self.diagnostics.iter().flat_map(|(p, list)| list.iter().map(move |d| (p.clone(), d.clone()))).collect();
+        all.sort_by(|a, b| (a.1.severity, &a.0, a.1.range.start.line).cmp(&(b.1.severity, &b.0, b.1.range.start.line)));
+        all
+    }
+
     pub fn diagnostics_for(&self, path: &Path) -> Vec<Diagnostic> {
         self.diagnostics.get(path).cloned().unwrap_or_default()
     }
@@ -147,6 +157,23 @@ impl Hub {
         let count = |sev| self.diagnostics.values().flatten().filter(|d| d.severity == sev).count();
         (count(Severity::Error), count(Severity::Warning))
     }
+}
+
+/// The char offset of a server position (UTF-16 columns) in `buffer`, clamped into it.
+pub fn offset_in(buffer: &Buffer, p: Position) -> usize {
+    let line = (p.line as usize).min(buffer.len_lines().saturating_sub(1));
+    let col = mide_lsp::pos::utf16_to_char(&buffer.line(line), p.character as usize);
+    buffer.offset_of(line, col)
+}
+
+/// A server's edits as sorted char ranges in `buffer`, ready for `replace_ranges`.
+pub fn edit_ranges(buffer: &Buffer, edits: &[TextEdit]) -> Vec<(std::ops::Range<usize>, String)> {
+    let mut out: Vec<_> = edits
+        .iter()
+        .map(|e| (offset_in(buffer, e.range.start)..offset_in(buffer, e.range.end), e.new_text.clone()))
+        .collect();
+    out.sort_by_key(|e| (e.0.start, e.0.end));
+    out
 }
 
 /// "✗2 ⚠1", or nothing when the count is zero.
@@ -167,6 +194,21 @@ mod tests {
 
     fn diag(sev: Severity) -> Diagnostic {
         Diagnostic { range: Range { start: Position::default(), end: Position { line: 0, character: 1 } }, severity: sev, message: "m".into(), source: None, code: None }
+    }
+
+    #[test]
+    fn rename_edits_apply_together_whatever_their_order() {
+        use mide_lsp::types::Range;
+        let mut b = Buffer::from_text("let é = 1;\né + é\n");
+        let at = |line, from: u32, to: u32| TextEdit {
+            range: Range { start: Position { line, character: from }, end: Position { line, character: to } },
+            new_text: "total".into(),
+        };
+        let ranges = edit_ranges(&b, &[at(1, 4, 5), at(0, 4, 5), at(1, 0, 1)]);
+        b.replace_ranges(ranges);
+        assert_eq!(b.text(), "let total = 1;\ntotal + total\n");
+        assert!(b.undo());
+        assert_eq!(b.text(), "let é = 1;\né + é\n");
     }
 
     #[test]

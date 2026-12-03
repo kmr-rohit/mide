@@ -30,6 +30,10 @@ pub enum Command {
     NextChange,
     PrevChange,
     GoToDefinition,
+    GoToSymbol,
+    FindReferences,
+    RenameSymbol,
+    ShowProblems,
     NextProblem,
     PrevProblem,
     EditKeymap,
@@ -69,6 +73,8 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
     File(PathBuf),
+    /// A place in a file: symbols, references, problems.
+    Location(PathBuf, mide_lsp::types::Position),
     Command(Command),
     /// Start a terminal session from the profile with this name.
     Terminal(String),

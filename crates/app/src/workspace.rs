@@ -38,7 +38,7 @@ use crate::search_view::{SearchEvent, SearchView};
 
 actions!(
     workspace,
-    [Save, SaveAs, NewFile, FindInFiles, NewWindow, OpenFolderInNewWindow, SendSelectionToTerminal, SendPathToTerminal, StageHunk, RevertHunk, NextChange, PrevChange, GoToDefinition, NextProblem, PrevProblem, CloseTab, NextTab, PrevTab, Quit, ToggleGit, OpenFolder, QuickOpen, CommandPalette, ToggleTerminal, NewTerminal, ToggleSidebar, CloseFolder, ToggleTheme, GotoLine, ZoomIn, ZoomOut, ZoomReset]
+    [Save, SaveAs, NewFile, FindInFiles, NewWindow, OpenFolderInNewWindow, SendSelectionToTerminal, SendPathToTerminal, StageHunk, RevertHunk, NextChange, PrevChange, GoToDefinition, GoToSymbol, FindReferences, RenameSymbol, ShowProblems, NextProblem, PrevProblem, CloseTab, NextTab, PrevTab, Quit, ToggleGit, OpenFolder, QuickOpen, CommandPalette, ToggleTerminal, NewTerminal, ToggleSidebar, CloseFolder, ToggleTheme, GotoLine, ZoomIn, ZoomOut, ZoomReset]
 );
 
 /// Payload for dragging the terminal panel by its header to another dock.
@@ -162,6 +162,8 @@ enum PaletteKind {
     Files,
     Commands,
     Profiles,
+    /// A ready-made list of places (symbols, references, problems).
+    Places { items: Vec<Item>, placeholder: &'static str },
 }
 
 
@@ -172,6 +174,8 @@ pub struct Workspace {
     lsp: lsp::Hub,
     /// Per editor: the latest scheduled text sync, so only the last pause in typing sends.
     lsp_sync_gen: HashMap<EntityId, u64>,
+    /// A rename waiting for the new name.
+    pending_rename: Option<(Entity<EditorView>, mide_lsp::types::Position)>,
     root: Option<PathBuf>,
     tree: Option<FileTree>,
     recent: Vec<PathBuf>,
@@ -227,6 +231,7 @@ impl Workspace {
         let mut ws = Self {
             lsp: lsp_hub,
             lsp_sync_gen: HashMap::new(),
+            pending_rename: None,
             root: None,
             tree: None,
             recent: recent::load(),
@@ -1429,6 +1434,8 @@ impl Workspace {
             EditorEvent::TextChanged => ws.lsp_changed(ed, cx),
             EditorEvent::Saved => ws.lsp_saved(ed, cx),
             EditorEvent::CmdClick(at) => ws.cmd_click(ed, *at, window, cx),
+            EditorEvent::CompletionWanted(seq) => ws.request_completions(ed, *seq, cx),
+            EditorEvent::HoverWanted(at) => ws.request_hover(ed, *at, cx),
         })
         .detach();
         let root = self.root.clone();
@@ -1660,6 +1667,244 @@ impl Workspace {
             let _ = this.update_in(cx, |ws, window, cx| ws.finish_definition(result, window, cx));
         })
         .detach();
+    }
+
+    /// The running server for an editor's file, after sending it the current text.
+    fn lsp_for(&mut self, editor: &Entity<EditorView>, cx: &mut Context<Self>) -> Option<(Arc<mide_lsp::Client>, PathBuf)> {
+        if !self.lsp_enabled() {
+            return None;
+        }
+        let (path, syntax) = {
+            let ed = editor.read(cx);
+            (ed.path.clone()?, ed.syntax_name.clone())
+        };
+        let (key, _) = lsp::Hub::key_for(&path, self.root.as_deref(), &syntax)?;
+        self.lsp_sync(editor, cx);
+        let client = self.lsp.client(&key)?;
+        client.is_open(&path).then_some((client, path))
+    }
+
+    /// The active file's server, or a message saying why there is none.
+    fn lsp_for_active(&mut self, cx: &mut Context<Self>) -> Option<(Entity<EditorView>, Arc<mide_lsp::Client>, PathBuf)> {
+        let editor = self.active_editor().cloned()?;
+        match self.lsp_for(&editor, cx) {
+            Some((client, path)) => Some((editor, client, path)),
+            None => {
+                self.flash("No language server is ready for this file", cx);
+                None
+            }
+        }
+    }
+
+    fn request_completions(&mut self, editor: &Entity<EditorView>, seq: u64, cx: &mut Context<Self>) {
+        let Some((client, path)) = self.lsp_for(editor, cx) else { return };
+        if !client.supports("completionProvider") {
+            return;
+        }
+        let at = editor.read(cx).caret_lsp_position();
+        let (tx, rx) = async_channel::bounded(1);
+        client.completion(&path, at, move |r| {
+            let _ = tx.send_blocking(r);
+        });
+        let editor = editor.downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(Ok(items)) = rx.recv().await {
+                let _ = editor.update(cx, |ed, cx| ed.show_completions(seq, items, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn request_hover(&mut self, editor: &Entity<EditorView>, offset: usize, cx: &mut Context<Self>) {
+        let Some((client, path)) = self.lsp_for(editor, cx) else { return };
+        if !client.supports("hoverProvider") {
+            return;
+        }
+        let at = editor.read(cx).lsp_position(offset);
+        let (tx, rx) = async_channel::bounded(1);
+        client.hover(&path, at, move |r| {
+            let _ = tx.send_blocking(r);
+        });
+        let editor = editor.downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(Ok(Some(text))) = rx.recv().await {
+                let _ = editor.update(cx, |ed, cx| ed.show_hover(offset, text, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn go_to_symbol(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, client, path)) = self.lsp_for_active(cx) else { return };
+        let (tx, rx) = async_channel::bounded(1);
+        client.symbols(&path, move |r| {
+            let _ = tx.send_blocking(r);
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(result) = rx.recv().await else { return };
+            let _ = this.update_in(cx, |ws, window, cx| match result {
+                Ok(symbols) if !symbols.is_empty() => {
+                    let items = symbols
+                        .into_iter()
+                        .map(|s| Item {
+                            label: format!("{}{}", "    ".repeat(s.depth), s.name),
+                            shortcut: mide_lsp::types::symbol_kind(s.kind).to_owned(),
+                            choice: Choice::Location(path.clone(), s.position),
+                        })
+                        .collect();
+                    ws.show_places(items, "Go to symbol…", window, cx);
+                }
+                Ok(_) => ws.flash("No symbols in this file", cx),
+                Err(e) => ws.flash(format!("Go to symbol: {e}"), cx),
+            });
+        })
+        .detach();
+    }
+
+    fn find_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((editor, client, path)) = self.lsp_for_active(cx) else { return };
+        let at = editor.read(cx).caret_lsp_position();
+        let (tx, rx) = async_channel::bounded(1);
+        client.references(&path, at, move |r| {
+            let _ = tx.send_blocking(r);
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(result) = rx.recv().await else { return };
+            let _ = this.update_in(cx, |ws, window, cx| match result {
+                Ok(found) if !found.is_empty() => {
+                    let items = found.into_iter().take(500).map(|l| ws.place_item(&l.path, l.range.start, None)).collect();
+                    ws.show_places(items, "References", window, cx);
+                }
+                Ok(_) => ws.flash("No references found", cx),
+                Err(e) => ws.flash(format!("Find references: {e}"), cx),
+            });
+        })
+        .detach();
+    }
+
+    fn show_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let problems = self.lsp.all_problems();
+        if problems.is_empty() {
+            return self.flash("No problems reported", cx);
+        }
+        let items = problems
+            .into_iter()
+            .take(500)
+            .map(|(path, d)| {
+                let mark = match d.severity {
+                    mide_lsp::Severity::Error => "✗",
+                    mide_lsp::Severity::Warning => "⚠",
+                    _ => "•",
+                };
+                let text = format!("{mark} {}", d.message.lines().next().unwrap_or(""));
+                self.place_item(&path, d.range.start, Some(text))
+            })
+            .collect();
+        self.show_places(items, "Problems", window, cx);
+    }
+
+    /// A palette row for a place: `text` (or the source line) with `file:line` at the right.
+    fn place_item(&self, path: &Path, at: mide_lsp::types::Position, text: Option<String>) -> Item {
+        let text = text.unwrap_or_else(|| {
+            use std::io::BufRead;
+            std::fs::File::open(path)
+                .ok()
+                .and_then(|f| std::io::BufReader::new(f).lines().nth(at.line as usize))
+                .and_then(Result::ok)
+                .map(|l| l.trim().to_owned())
+                .unwrap_or_default()
+        });
+        Item {
+            label: text,
+            shortcut: format!("{}:{}", self.relative_to_root(path), at.line + 1),
+            choice: Choice::Location(path.to_path_buf(), at),
+        }
+    }
+
+    fn show_places(&mut self, items: Vec<Item>, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_palette(false);
+        self.open_palette(PaletteKind::Places { items, placeholder }, window, cx);
+    }
+
+    fn go_to_place(&mut self, path: &Path, at: mide_lsp::types::Position, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_file(path, window, cx);
+        if let Some(ed) = self.active_editor().cloned() {
+            ed.update(cx, |ed, cx| {
+                let offset = ed.offset_from_lsp(at);
+                ed.goto_offset(offset, cx);
+            });
+        }
+    }
+
+    fn rename_symbol(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((editor, _, _)) = self.lsp_for_active(cx) else { return };
+        let (word, at) = {
+            let ed = editor.read(cx);
+            (ed.word_at_caret(), ed.caret_lsp_position())
+        };
+        if word.is_empty() {
+            return self.flash("Put the caret on a name to rename it", cx);
+        }
+        self.close_palette(false);
+        self.open_palette(PaletteKind::Name { placeholder: format!("Rename “{word}” to…"), initial: word }, window, cx);
+        self.pending_rename = Some((editor, at));
+    }
+
+    fn rename_to(&mut self, editor: Entity<EditorView>, at: mide_lsp::types::Position, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((client, path)) = self.lsp_for(&editor, cx) else { return };
+        let (tx, rx) = async_channel::bounded(1);
+        client.rename(&path, at, &name, move |r| {
+            let _ = tx.send_blocking(r);
+        });
+        // The edit only fits the text it was computed from.
+        let before: Vec<(EntityId, String)> = self.tabs.iter().map(|t| (t.entity_id(), t.read(cx).text())).collect();
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(result) = rx.recv().await else { return };
+            let _ = this.update(cx, |ws, cx| match result {
+                Err(e) => ws.flash(format!("Rename: {e}"), cx),
+                Ok(edit) if edit.is_empty() => ws.flash("Nothing to rename here", cx),
+                Ok(edit) => {
+                    let moved = ws.tabs.iter().any(|t| before.iter().any(|(id, text)| *id == t.entity_id() && *text != t.read(cx).text()));
+                    if moved {
+                        return ws.flash("Rename cancelled: the text changed while the server was working", cx);
+                    }
+                    ws.apply_workspace_edit(edit, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Apply a rename: open files are edited (and left unsaved, one undo step each), others are
+    /// changed on disk. Nothing outside the open folder is touched.
+    fn apply_workspace_edit(&mut self, edit: mide_lsp::WorkspaceEdit, cx: &mut Context<Self>) {
+        let root = self.root.clone();
+        if let Some((outside, _)) = edit.iter().find(|(p, _)| {
+            root.as_ref().is_some_and(|r| !p.starts_with(r)) && !self.tabs.iter().any(|t| t.read(cx).path.as_deref() == Some(p))
+        }) {
+            return self.flash(format!("Rename refused: it would change {} outside this folder", outside.display()), cx);
+        }
+        let (mut open, mut written, mut failed) = (0, 0, Vec::new());
+        for (path, edits) in edit {
+            if let Some(tab) = self.tabs.iter().find(|t| t.read(cx).path.as_deref() == Some(path.as_path())).cloned() {
+                tab.update(cx, |ed, cx| ed.apply_lsp_edits(&edits, cx));
+                open += 1;
+                continue;
+            }
+            let result = Buffer::open(&path).and_then(|mut b| {
+                let ranges = lsp::edit_ranges(&b, &edits);
+                b.replace_ranges(ranges);
+                b.save(&path)
+            });
+            match result {
+                Ok(()) => written += 1,
+                Err(e) => failed.push(format!("{}: {e}", path.display())),
+            }
+        }
+        match failed.first() {
+            Some(e) => self.flash(format!("Rename was only partly applied. {e}"), cx),
+            None => self.flash(format!("Renamed: {open} open file(s) to save, {written} changed on disk"), cx),
+        }
     }
 
     fn finish_definition(&mut self, result: Result<Vec<mide_lsp::Location>, String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -2333,6 +2578,8 @@ impl Workspace {
             self.refocus_after_palette(window, cx);
             return;
         }
+        // A new prompt abandons any rename that was waiting for a name.
+        self.pending_rename = None;
         let name_prompt = match &kind {
             PaletteKind::Name { placeholder, initial } => Some((placeholder.clone(), initial.clone())),
             _ => None,
@@ -2384,6 +2631,7 @@ impl Workspace {
                 (items, Kind::Path, "Go to file…")
             }
             PaletteKind::Commands => (self.command_items(), Kind::Text, "Type a command…"),
+            PaletteKind::Places { items, placeholder } => (items, Kind::Text, placeholder),
             PaletteKind::Profiles => {
                 let items = self
                     .config
@@ -2412,6 +2660,7 @@ impl Workspace {
             PaletteEvent::Dismissed => {
                 ws.pending_open = None;
                 ws.pending_name = None;
+                ws.pending_rename = None;
                 ws.close_palette(true);
                 ws.refocus_after_palette(window, cx);
                 cx.notify();
@@ -2500,6 +2749,10 @@ impl Workspace {
             cmd("Git: Stage Hunk", "", Command::StageHunk),
             cmd("Git: Revert Hunk", "", Command::RevertHunk),
             cmd("Language: Go to Definition", "F12", Command::GoToDefinition),
+            cmd("Language: Go to Symbol in File…", "⌘R", Command::GoToSymbol),
+            cmd("Language: Find References", "⇧F12", Command::FindReferences),
+            cmd("Language: Rename Symbol…", "F2", Command::RenameSymbol),
+            cmd("Language: Show All Problems", "⇧⌘M", Command::ShowProblems),
             cmd("Language: Next Problem", "F8", Command::NextProblem),
             cmd("Language: Previous Problem", "⇧F8", Command::PrevProblem),
             cmd("Git: Next Change", "⌥⌘↓", Command::NextChange),
@@ -2551,6 +2804,13 @@ impl Workspace {
     fn run_choice(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
         match choice {
             Choice::File(path) => self.open_file(&path, window, cx),
+            Choice::Location(path, at) => self.go_to_place(&path, at, window, cx),
+            Choice::Text(name) if self.pending_rename.is_some() => {
+                if let Some((editor, at)) = self.pending_rename.take() {
+                    self.rename_to(editor, at, name, window, cx);
+                }
+                self.focus_main(window, cx);
+            }
             Choice::Terminal(name) => self.spawn_terminal(&name, window, cx),
             Choice::EnvProfile(name) => self.apply_profile((!name.is_empty()).then_some(name), true, false, cx),
             // Only used by prompts that own their palette (the git window).
@@ -2584,6 +2844,10 @@ impl Workspace {
                 Command::StageHunk => self.stage_hunk(cx),
                 Command::RevertHunk => self.revert_hunk(cx),
                 Command::GoToDefinition => self.go_to_definition(window, cx),
+                Command::GoToSymbol => self.go_to_symbol(window, cx),
+                Command::FindReferences => self.find_references(window, cx),
+                Command::RenameSymbol => self.rename_symbol(window, cx),
+                Command::ShowProblems => self.show_problems(window, cx),
                 Command::NextProblem => self.goto_problem(true, cx),
                 Command::PrevProblem => self.goto_problem(false, cx),
                 Command::NextChange | Command::PrevChange => {
@@ -3189,6 +3453,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &StageHunk, _, cx| this.stage_hunk(cx)))
             .on_action(cx.listener(|this, _: &RevertHunk, _, cx| this.revert_hunk(cx)))
             .on_action(cx.listener(|this, _: &GoToDefinition, window, cx| this.go_to_definition(window, cx)))
+            .on_action(cx.listener(|this, _: &GoToSymbol, window, cx| this.go_to_symbol(window, cx)))
+            .on_action(cx.listener(|this, _: &FindReferences, window, cx| this.find_references(window, cx)))
+            .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| this.rename_symbol(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowProblems, window, cx| this.show_problems(window, cx)))
             .on_action(cx.listener(|this, _: &NextProblem, _, cx| this.goto_problem(true, cx)))
             .on_action(cx.listener(|this, _: &PrevProblem, _, cx| this.goto_problem(false, cx)))
             .on_action(cx.listener(|this, _: &NextChange, _, cx| {

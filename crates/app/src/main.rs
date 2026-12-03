@@ -1,6 +1,7 @@
 mod assets;
 mod completion;
 mod config;
+mod display;
 mod editor;
 mod find_bar;
 mod fonts;
@@ -256,6 +257,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("f12", GoToDefinition, None),
         KeyBinding::new("ctrl-space", TriggerCompletion, ed),
         KeyBinding::new("cmd-i", ShowHover, ed),
+        KeyBinding::new("alt-z", ToggleWrap, None),
+        KeyBinding::new("cmd-alt-[", ToggleFold, ed),
+        KeyBinding::new("cmd-alt-]", UnfoldAll, ed),
         KeyBinding::new("escape", EditorEscape, ed),
         KeyBinding::new("cmd-r", GoToSymbol, None),
         KeyBinding::new("shift-f12", FindReferences, None),

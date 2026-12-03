@@ -23,6 +23,7 @@ use mide_lsp::{pos as lsp_pos, types::Position as LspPos, CompletionItem, Diagno
 use mide_syntax::{DocHighlighter, Rgb, Span, Syntaxes, Theme};
 
 use crate::completion::{self, Menu};
+use crate::display::{self, Map};
 use crate::find_bar::{FindBar, FindEvent};
 use crate::theme::ui;
 use crate::fonts;
@@ -43,6 +44,7 @@ actions!(
         SelectLine, DuplicateLine, DeleteLine, MoveLineUp, MoveLineDown, JoinLines,
         IndentLines, OutdentLines, ToggleComment, InsertLineAfter, InsertLineBefore,
         AddNextOccurrence, SelectAllOccurrences, TriggerCompletion, ShowHover, EditorEscape,
+        ToggleFold, UnfoldAll,
     ]
 );
 
@@ -52,6 +54,8 @@ const MAX_MATCHES: usize = 10_000;
 const SYNC_FIND_CHARS: usize = 4_000_000;
 /// Files bigger than this many chars are not sent to a language server (it would re-send the whole text on every pause).
 pub const LSP_MAX_CHARS: usize = 3_000_000;
+/// Without wrapping, only the part of a longer line (in chars) that is in view gets laid out.
+const LONG_LINE: usize = 10_000;
 /// Background for every find match (the current one is also selected).
 const FIND_MATCH_BG: u32 = 0x6b5a2a;
 
@@ -104,6 +108,7 @@ fn font(bold: bool, italic: bool) -> Font {
 
 /// A line with tabs expanded to spaces, plus the byte/column mappings needed to
 /// translate between buffer positions and shaped-text positions.
+#[derive(Clone)]
 struct Expanded {
     text: String,
     /// Display byte offset for every original byte offset (`len + 1` entries).
@@ -156,23 +161,59 @@ impl Expanded {
     }
 }
 
+/// Leading whitespace width of a line, or `None` for a blank one (used to fold by indentation).
+fn indent_of(buffer: &Buffer, line: usize) -> Option<usize> {
+    buffer.with_line(line, |l| {
+        let text = l.trim_start();
+        (!text.is_empty()).then(|| l[..l.len() - text.len()].chars().map(|c| if c == '\t' { TAB_SIZE } else { 1 }).sum())
+    })
+}
+
 fn byte_of_col(line: &str, col: usize) -> usize {
     line.char_indices().nth(col).map_or(line.len(), |(b, _)| b)
 }
 
 // ---- view state ----------------------------------------------------------------
 
+/// One screen row: a whole line, one wrapped piece of it, or the part of a very long line in view.
+#[derive(Clone)]
 struct Row {
     shaped: ShapedLine,
     exp: Expanded,
+    /// The text this row shows.
     line: String,
+    /// The buffer line, and the char column where this row's text starts.
+    no: usize,
+    col0: usize,
+    /// Horizontal position of the text relative to column 0 (non-zero inside a very long line).
+    x0: Pixels,
+    /// First row of its line (gets the line number), and last (its end is the line's end).
+    first: bool,
+    last: bool,
+}
+
+impl Row {
+    fn end_col(&self) -> usize {
+        self.col0 + self.line.chars().count()
+    }
+
+    /// X of buffer column `col` (clamped into the row), from the text's left edge.
+    fn x(&self, col: usize) -> Pixels {
+        let local = col.saturating_sub(self.col0);
+        self.x0 + self.shaped.x_for_index(self.exp.display_of(byte_of_col(&self.line, local)))
+    }
+
+    /// Does the caret at (line, col) sit on this row?
+    fn holds(&self, line: usize, col: usize) -> bool {
+        self.no == line && col >= self.col0 && (col < self.end_col() || (self.last && col == self.end_col()))
+    }
 }
 
 struct Layout {
     bounds: Bounds<Pixels>,
     /// Screen x where column 0 of the text starts (already includes -scroll_x).
     text_left: Pixels,
-    first_line: usize,
+    first_row: usize,
     rows: Vec<Row>,
 }
 
@@ -253,6 +294,15 @@ pub struct EditorView {
     hover: Option<(Arc<String>, usize)>,
     /// The offset the mouse is resting on, and a counter that restarts the dwell timer.
     mouse_rest: (Option<usize>, u64),
+    /// Soft wrap long lines to the width of the view.
+    wrap: bool,
+    /// Header lines of folded blocks.
+    folds: std::collections::BTreeSet<usize>,
+    /// Which line each screen row shows; rebuilt when stale.
+    map: Map,
+    map_stale: bool,
+    /// Columns that fit across the view, as last painted.
+    wrap_cols: usize,
     /// Set when an input arrives; cleared at the end of the paint it causes.
     last_input: Option<Instant>,
 }
@@ -304,6 +354,11 @@ impl EditorView {
             completion_seq: 0,
             hover: None,
             mouse_rest: (None, 0),
+            wrap: false,
+            folds: Default::default(),
+            map: Map::default(),
+            map_stale: true,
+            wrap_cols: 80,
             last_input: None,
         }
     }
@@ -442,6 +497,8 @@ impl EditorView {
         let at = fresh.offset_of(line, col.min(fresh.line_len(line)));
         fresh.set_cursor(at);
         self.buffer = fresh;
+        self.folds.clear();
+        self.map_stale = true;
         self.line_spans.clear();
         self.approx_spans.clear();
         self.highlighter.invalidate_from(0);
@@ -731,6 +788,93 @@ impl EditorView {
         self.touched(cx);
     }
 
+    // ---- wrapping and folding ----------------------------------------------------
+
+    fn refresh_map(&mut self) {
+        let lines = self.buffer.len_lines();
+        let stale = self.map_stale || matches!(&self.map, Map::Lines { lines: n, .. } if *n != lines);
+        if !stale {
+            return;
+        }
+        let buffer = &self.buffer;
+        let ranges: Vec<(usize, usize)> =
+            self.folds.iter().filter_map(|&h| Some((h, display::fold_end(lines, h, |i| indent_of(buffer, i))?))).collect();
+        let wrap = (self.wrap && self.show_gutter).then_some(self.wrap_cols);
+        self.map = Map::build(lines, &ranges, wrap, |i| buffer.line(i));
+        self.map_stale = false;
+    }
+
+    /// Open any fold hiding `line`.
+    fn unfold_to(&mut self, line: usize) {
+        self.refresh_map();
+        if !self.map.is_hidden(line) {
+            return;
+        }
+        let buffer = &self.buffer;
+        let lines = buffer.len_lines();
+        self.folds.retain(|&h| !(h < line && display::fold_end(lines, h, |i| indent_of(buffer, i)).is_some_and(|end| line <= end)));
+        self.map_stale = true;
+        self.refresh_map();
+    }
+
+    pub fn set_wrap(&mut self, wrap: bool, cx: &mut Context<Self>) {
+        if self.wrap != wrap {
+            self.wrap = wrap;
+            self.map_stale = true;
+            self.scroll_x = 0.0;
+            self.touched(cx);
+        }
+    }
+
+    /// Fold the block the caret's line opens (or the one around it); unfold if it is folded.
+    pub fn toggle_fold(&mut self, cx: &mut Context<Self>) {
+        let line = self.buffer.line_col(self.buffer.selections().last().map_or(0, |s| s.head)).0;
+        if self.folds.remove(&line) {
+            self.map_stale = true;
+            return self.touched(cx);
+        }
+        let buffer = &self.buffer;
+        let lines = buffer.len_lines();
+        let header = (0..=line)
+            .rev()
+            .find(|&h| display::fold_end(lines, h, |i| indent_of(buffer, i)).is_some_and(|end| h == line || line <= end));
+        let Some(header) = header else { return };
+        self.folds.insert(header);
+        self.map_stale = true;
+        if header != line {
+            let end = self.buffer.offset_of(header, usize::MAX / 2);
+            self.buffer.set_cursor(end);
+        }
+        self.touched(cx);
+    }
+
+    pub fn unfold_all(&mut self, cx: &mut Context<Self>) {
+        self.folds.clear();
+        self.map_stale = true;
+        self.touched(cx);
+    }
+
+    /// Up or down by one screen row inside wrapped text.
+    fn move_visual(&mut self, down: bool, extend: bool) {
+        let head = self.buffer.selections().last().map_or(0, |s| s.head);
+        let (line, col) = self.buffer.line_col(head);
+        let row = self.map.row_of(line, col);
+        let across = col - self.map.seg(row).start.min(col);
+        let target = if down { (row + 1).min(self.map.len() - 1) } else { row.saturating_sub(1) };
+        if target == row {
+            return;
+        }
+        let seg = self.map.seg(target);
+        let len = self.buffer.line_len(seg.line);
+        let limit = if seg.end == usize::MAX { len } else { seg.end.saturating_sub(1).min(len) };
+        let to = self.buffer.offset_of(seg.line, (seg.start + across).min(limit));
+        if extend {
+            self.buffer.extend_primary_to(to);
+        } else {
+            self.buffer.set_cursor(to);
+        }
+    }
+
     // ---- completion and hover --------------------------------------------------
 
     /// The single bare caret completion works with, and where its word starts.
@@ -917,6 +1061,10 @@ impl EditorView {
         }
         cx.emit(EditorEvent::TextChanged);
         self.hover = None;
+        // Folds below the edit may no longer line up with the text.
+        let edited = self.buffer.last_edit_line();
+        self.folds.retain(|&h| h < edited);
+        self.map_stale = true;
         self.refresh_completion();
         self.touched(cx);
     }
@@ -1153,7 +1301,25 @@ impl EditorView {
         }
         self.close_popups(cx);
         self.marked = None;
-        self.buffer.move_selections(m, extend);
+        self.refresh_map();
+        let vertical = matches!(m, Motion::Up(_) | Motion::Down(_));
+        if matches!(self.map, Map::Wrapped(_)) && matches!(m, Motion::Up(1) | Motion::Down(1)) && self.buffer.selections().len() == 1 {
+            self.move_visual(matches!(m, Motion::Down(_)), extend);
+        } else {
+            self.buffer.move_selections(m, extend);
+            // Moving vertically steps over folded blocks instead of opening them.
+            for _ in 0..self.buffer.len_lines() {
+                let line = self.buffer.line_col(self.buffer.selections().last().map_or(0, |s| s.head)).0;
+                if !vertical || !self.map.is_hidden(line) {
+                    break;
+                }
+                let before = self.buffer.selections().last().map(|s| s.head);
+                self.buffer.move_selections(if matches!(m, Motion::Up(_)) { Motion::Up(1) } else { Motion::Down(1) }, extend);
+                if before == self.buffer.selections().last().map(|s| s.head) {
+                    break;
+                }
+            }
+        }
         self.touched(cx);
     }
 
@@ -1190,7 +1356,8 @@ impl EditorView {
     }
 
     fn clamp_scroll(&mut self) {
-        let max_y = (self.buffer.len_lines().saturating_sub(1)) as f32 * fonts::line_height();
+        self.refresh_map();
+        let max_y = (self.map.len().saturating_sub(1)) as f32 * fonts::line_height();
         self.scroll_y = self.scroll_y.clamp(0.0, max_y.max(0.0));
         self.scroll_x = self.scroll_x.max(0.0);
     }
@@ -1200,17 +1367,22 @@ impl EditorView {
     fn offset_for_point(&self, pos: Point<Pixels>) -> Option<usize> {
         let l = self.layout.as_ref()?;
         let rel_y = f32::from(pos.y - l.bounds.top()) + self.scroll_y;
-        let last = self.buffer.len_lines() - 1;
-        let line = ((rel_y / fonts::line_height()).floor().max(0.0) as usize).min(last);
-        let col = match line.checked_sub(l.first_line).and_then(|i| l.rows.get(i)) {
+        let index = ((rel_y / fonts::line_height()).floor().max(0.0) as usize).min(self.map.len().saturating_sub(1));
+        match index.checked_sub(l.first_row).and_then(|i| l.rows.get(i)) {
             Some(row) => {
-                let d = row.shaped.closest_index_for_x(pos.x - l.text_left);
+                let d = row.shaped.closest_index_for_x(pos.x - l.text_left - row.x0);
                 let b = row.exp.orig_for_display(d, row.line.len());
-                row.line[..b].chars().count()
+                let mut col = row.col0 + row.line[..b].chars().count();
+                if !row.last && col >= row.end_col() {
+                    col = row.end_col().saturating_sub(1); // stay on the clicked row
+                }
+                Some(self.buffer.offset_of(row.no, col))
             }
-            None => 0,
-        };
-        Some(self.buffer.offset_of(line, col))
+            None => {
+                let seg = self.map.seg(index);
+                Some(self.buffer.offset_of(seg.line, seg.start))
+            }
+        }
     }
 
     /// Vertical scrollbar: (track top in window px, track height, thumb offset in track, thumb height,
@@ -1221,7 +1393,7 @@ impl EditorView {
         }
         let l = self.layout.as_ref()?;
         let track = f32::from(l.bounds.size.height);
-        let max_y = self.buffer.len_lines().saturating_sub(1) as f32 * fonts::line_height();
+        let max_y = self.map.len().saturating_sub(1) as f32 * fonts::line_height();
         if max_y <= 0.0 || track <= 0.0 {
             return None;
         }
@@ -1393,12 +1565,12 @@ impl EditorView {
     }
 
     /// Screen x of a buffer position, if its line is in the last layout.
+    /// Screen x of an offset and the index of the screen row it is on, if that row is laid out.
     fn x_for_offset(&self, offset: usize) -> Option<(Pixels, usize)> {
         let l = self.layout.as_ref()?;
         let (line, col) = self.buffer.line_col(offset);
-        let row = l.rows.get(line.checked_sub(l.first_line)?)?;
-        let d = row.exp.display_of(byte_of_col(&row.line, col));
-        Some((l.text_left + row.shaped.x_for_index(d), line))
+        let (i, row) = l.rows.iter().enumerate().find(|(_, r)| r.holds(line, col))?;
+        Some((l.text_left + row.x(col), l.first_row + i))
     }
 }
 
@@ -1599,6 +1771,8 @@ impl Render for EditorView {
             .on_action(cx.listener(|this, _: &DeleteWordBackward, _, cx| {
                 this.edit(|b| b.delete_word_backward(), cx)
             }))
+            .on_action(cx.listener(|this, _: &ToggleFold, _, cx| this.toggle_fold(cx)))
+            .on_action(cx.listener(|this, _: &UnfoldAll, _, cx| this.unfold_all(cx)))
             .on_action(cx.listener(|this, _: &TriggerCompletion, _, cx| this.want_completions(cx)))
             .on_action(cx.listener(|this, _: &ShowHover, _, cx| {
                 let at = this.buffer.selections().last().map_or(0, |s| s.head);
@@ -1730,9 +1904,12 @@ struct Frame {
     cell_w: f32,
     scroll_x: f32,
     scroll_y: f32,
-    first_line: usize,
+    first_row: usize,
     rows: Vec<Row>,
-    numbers: Vec<ShapedLine>,
+    /// Line numbers: (row index within `rows`, shaped number).
+    numbers: Vec<(usize, ShapedLine)>,
+    /// Rows that are the header of a folded block.
+    folded: Vec<usize>,
     current_lines: Vec<usize>,
     /// Changed lines in view, for the gutter: (line, kind).
     marks: Vec<(usize, ChangeKind)>,
@@ -1799,53 +1976,110 @@ impl gpui::Element for EditorElement {
                 8.0
             };
             let text_w = f32::from(bounds.size.width) - gutter_w;
+            let cols = ((text_w / cell_w) as usize).saturating_sub(2).max(8);
+            if cols != ed.wrap_cols {
+                ed.wrap_cols = cols;
+                ed.map_stale |= ed.wrap;
+            }
+            ed.refresh_map();
 
             // 1) vertical scroll: reveal the caret if an edit/motion asked for it.
             if ed.reveal_cursor {
                 if let Some(head) = ed.buffer.selections().last().map(|s| s.head) {
-                    let y = ed.buffer.line_col(head).0 as f32 * fonts::line_height();
+                    let (line, col) = ed.buffer.line_col(head);
+                    ed.unfold_to(line);
+                    let y = ed.map.row_of(line, col) as f32 * fonts::line_height();
                     let margin = SCROLL_MARGIN_LINES * fonts::line_height();
                     if y < ed.scroll_y + margin {
                         ed.scroll_y = y - margin;
                     } else if y + fonts::line_height() > ed.scroll_y + height - margin {
                         ed.scroll_y = y + fonts::line_height() - height + margin;
                     }
+                    // A very long line only lays out what is in view: bring the caret's column there first.
+                    if !ed.wrap && ed.buffer.line_len(line) > LONG_LINE {
+                        let x = col as f32 * cell_w;
+                        if x < ed.scroll_x || x > ed.scroll_x + text_w - 4.0 * cell_w {
+                            ed.scroll_x = (x - text_w / 2.0).max(0.0);
+                        }
+                    }
                 }
             }
             ed.clamp_scroll();
 
-            // 2) shape the visible lines.
-            let first_line = (ed.scroll_y / fonts::line_height()).floor() as usize;
-            let count = ((height / fonts::line_height()).ceil() as usize + 1).min(n_lines.saturating_sub(first_line));
-            ed.ensure_spans(first_line, count);
+            // 2) shape the visible rows.
+            let first_row = (ed.scroll_y / fonts::line_height()).floor() as usize;
+            let count = ((height / fonts::line_height()).ceil() as usize + 1).min(ed.map.len().saturating_sub(first_row));
+            let segs: Vec<display::Seg> = (first_row..first_row + count).map(|i| ed.map.seg(i)).collect();
+            // Highlight each run of neighbouring lines (a fold can put thousands of lines between two rows).
+            let mut run: Option<(usize, usize)> = None;
+            for seg in &segs {
+                match run {
+                    Some((from, to)) if seg.line <= to + 1 => run = Some((from, seg.line)),
+                    Some((from, to)) => {
+                        ed.ensure_spans(from, to + 1 - from);
+                        run = Some((seg.line, seg.line));
+                    }
+                    None => run = Some((seg.line, seg.line)),
+                }
+            }
+            if let Some((from, to)) = run {
+                ed.ensure_spans(from, to + 1 - from);
+            }
+            let first_line = segs.first().map_or(0, |s| s.line);
+            let end_line = segs.last().map_or(0, |s| s.line + 1);
 
             let base = ed.theme.base_style();
-            let mut rows = Vec::with_capacity(count);
-            let mut numbers = Vec::with_capacity(count);
-            let marks = diagnostic_marks(&ed.diagnostics, first_line, first_line + count);
-            for i in first_line..first_line + count {
-                let line = ed.buffer.line(i);
-                let exp = Expanded::new(&line);
-                let spans = ed.line_spans.get(&i).or_else(|| ed.approx_spans.get(&i)).cloned().unwrap_or_default();
-                let mut runs = build_runs(&exp, &spans, &ed.theme, base.fg);
-                if let Some(on_line) = marks.get(&i) {
-                    let ranges = squiggle_ranges(&line, &exp, on_line);
-                    runs = apply_underlines(runs, &ranges);
+            let mut rows: Vec<Row> = Vec::with_capacity(count);
+            let marks = diagnostic_marks(&ed.diagnostics, first_line, end_line);
+            let mut full: Option<(usize, String)> = None;
+            for seg in &segs {
+                if full.as_ref().is_none_or(|f| f.0 != seg.line) {
+                    full = Some((seg.line, ed.buffer.line(seg.line)));
                 }
-                let shaped = window.text_system().shape_line(
-                    SharedString::from(exp.text.clone()),
-                    font_size,
-                    &runs,
-                    None,
-                );
-                rows.push(Row { shaped, exp, line });
+                let text = &full.as_ref().expect("just set").1;
+                let chars = text.chars().count();
+                let (from, to, x0) = if !ed.wrap && chars > LONG_LINE {
+                    let from = ((ed.scroll_x / cell_w) as usize).saturating_sub(100).min(chars);
+                    (from, (from + cols + 300).min(chars), from as f32 * cell_w)
+                } else {
+                    (seg.start.min(chars), seg.end.min(chars), 0.0)
+                };
+                let (b0, b1) = (byte_of_col(text, from), byte_of_col(text, to));
+                let line = text[b0..b1].to_owned();
+                let exp = Expanded::new(&line);
+                let spans: Vec<Span> = ed
+                    .line_spans
+                    .get(&seg.line)
+                    .or_else(|| ed.approx_spans.get(&seg.line))
+                    .map(|all| {
+                        all.iter()
+                            .filter(|sp| sp.end > b0 && sp.start < b1)
+                            .map(|sp| Span { start: sp.start.max(b0) - b0, end: sp.end.min(b1) - b0, style: sp.style })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mut runs = build_runs(&exp, &spans, &ed.theme, base.fg);
+                if let Some(on_line) = marks.get(&seg.line) {
+                    runs = apply_underlines(runs, &squiggle_in(text, &exp, from, to, on_line));
+                }
+                let shaped = window.text_system().shape_line(SharedString::from(exp.text.clone()), font_size, &runs, None);
+                rows.push(Row {
+                    shaped,
+                    exp,
+                    line,
+                    no: seg.line,
+                    col0: from,
+                    x0: px(x0),
+                    first: seg.start == 0,
+                    last: seg.end == usize::MAX,
+                });
             }
             let current_lines: Vec<usize> =
                 ed.buffer.selections().iter().map(|s| ed.buffer.line_col(s.head).0).collect();
-            let number_range = if ed.show_gutter { first_line..first_line + count } else { 0..0 };
-            for i in number_range {
-                let text = (i + 1).to_string();
-                let is_current = current_lines.contains(&i);
+            let mut numbers = Vec::with_capacity(count);
+            for (i, row) in rows.iter().enumerate().filter(|(_, r)| ed.show_gutter && r.first) {
+                let text = (row.no + 1).to_string();
+                let is_current = current_lines.contains(&row.no);
                 let color = hsla(if is_current { ed.theme.foreground } else { ed.theme.gutter_foreground });
                 let run = TextRun {
                     len: text.len(),
@@ -1855,17 +2089,20 @@ impl gpui::Element for EditorElement {
                     underline: None,
                     strikethrough: None,
                 };
-                numbers.push(window.text_system().shape_line(text.into(), font_size, &[run], None));
+                numbers.push((i, window.text_system().shape_line(text.into(), font_size, &[run], None)));
             }
+            let folded: Vec<usize> = rows.iter().enumerate().filter(|(_, r)| r.last && ed.folds.contains(&r.no)).map(|(i, _)| i).collect();
 
             // 3) horizontal scroll: reveal the caret column.
             if ed.reveal_cursor {
                 if let Some(head) = ed.buffer.selections().last().map(|s| s.head) {
                     let (line, col) = ed.buffer.line_col(head);
-                    if let Some(row) = line.checked_sub(first_line).and_then(|i| rows.get(i)) {
-                        let x = f32::from(row.shaped.x_for_index(row.exp.display_of(byte_of_col(&row.line, col))));
+                    if let Some(row) = rows.iter().find(|r| r.holds(line, col)) {
+                        let x = f32::from(row.x(col));
                         let pad = 4.0 * cell_w;
-                        if x < ed.scroll_x + pad {
+                        if ed.wrap {
+                            ed.scroll_x = 0.0;
+                        } else if x < ed.scroll_x + pad {
                             ed.scroll_x = (x - pad).max(0.0);
                         } else if x > ed.scroll_x + text_w - pad {
                             ed.scroll_x = x - text_w + pad;
@@ -1878,21 +2115,12 @@ impl gpui::Element for EditorElement {
 
             let text_left = bounds.left() + px(gutter_w - ed.scroll_x);
             // Reborrow-free: store the layout used by mouse handling.
-            ed.layout = Some(Layout {
-                bounds,
-                text_left,
-                first_line,
-                rows: rows.iter().map(|r| Row {
-                    shaped: r.shaped.clone(),
-                    exp: Expanded::new(&r.line),
-                    line: r.line.clone(),
-                }).collect(),
-            });
+            ed.layout = Some(Layout { bounds, text_left, first_row, rows: rows.clone() });
 
             let marks: Vec<(usize, ChangeKind)> = if ed.show_gutter {
                 ed.changes
                     .iter()
-                    .filter(|c| c.new.end >= first_line && c.new.start <= first_line + count)
+                    .filter(|c| c.new.end >= first_line && c.new.start <= end_line)
                     .flat_map(|c| {
                         let kind = c.kind();
                         if kind == ChangeKind::Deleted { vec![(c.new.start, kind)] } else { c.new.clone().map(|l| (l, kind)).collect() }
@@ -1902,7 +2130,7 @@ impl gpui::Element for EditorElement {
                 Vec::new()
             };
             // Find matches intersecting the visible lines.
-            let (lo, hi) = (ed.buffer.line_start(first_line), ed.buffer.line_start(first_line + count));
+            let (lo, hi) = (ed.buffer.line_start(first_line), ed.buffer.line_start(end_line));
             let a = ed.find_matches.partition_point(|r| r.end <= lo);
             let b = ed.find_matches.partition_point(|r| r.start < hi);
             let matches: Vec<(usize, usize, usize)> = ed.find_matches[a..b.max(a)]
@@ -1919,9 +2147,10 @@ impl gpui::Element for EditorElement {
                 cell_w,
                 scroll_x: ed.scroll_x,
                 scroll_y: ed.scroll_y,
-                first_line,
+                first_row,
                 rows,
                 numbers,
+                folded,
                 current_lines,
                 marks,
                 matches,
@@ -1967,24 +2196,23 @@ impl gpui::Element for EditorElement {
                 .collect();
             (ed.theme.clone(), sels)
         };
-        let last_visible = frame.first_line + frame.rows.len().saturating_sub(1);
-        let is_visible = |line: usize| line >= frame.first_line && line <= last_visible && !frame.rows.is_empty();
-
         let top = bounds.top();
         let scroll_y = frame.scroll_y;
-        let y_of = |line: usize| top + px(line as f32 * fonts::line_height() - scroll_y);
+        let first_row = frame.first_row;
+        // Y of the i-th laid out row.
+        let y_of = |i: usize| top + px((first_row + i) as f32 * fonts::line_height() - scroll_y);
         let text_left = bounds.left() + px(frame.gutter_w - frame.scroll_x);
         let lh = px(fonts::line_height());
+        let rows = &frame.rows;
 
         // Background.
         window.paint_quad(fill(bounds, hsla(theme.background)));
 
         // Current-line highlight (only for caret lines without a selection).
         for s in sels.iter().filter(|s| s.empty) {
-            let line = s.head.0;
-            if is_visible(line) {
+            for (i, _) in rows.iter().enumerate().filter(|(_, r)| r.holds(s.head.0, s.head.1)) {
                 window.paint_quad(fill(
-                    Bounds::new(point(bounds.left(), y_of(line)), size(bounds.size.width, lh)),
+                    Bounds::new(point(bounds.left(), y_of(i)), size(bounds.size.width, lh)),
                     hsla(theme.line_highlight),
                 ));
             }
@@ -1994,36 +2222,40 @@ impl gpui::Element for EditorElement {
             point(bounds.left() + px(frame.gutter_w), bounds.top()),
             size(bounds.size.width - px(frame.gutter_w), bounds.size.height),
         );
-        let rows = &frame.rows;
-        let first_line = frame.first_line;
         let cell_w = frame.cell_w;
         let focused = frame.focused;
         window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| {
             // Find matches sit under the selection.
             let match_color = hsla(Rgb::hex(FIND_MATCH_BG));
             for &(line, c0, c1) in &frame.matches {
-                let Some(row) = line.checked_sub(first_line).and_then(|i| rows.get(i)) else { continue };
-                let x = |col: usize| row.shaped.x_for_index(row.exp.display_of(byte_of_col(&row.line, col)));
-                let (x0, x1) = (x(c0), x(c1));
-                window.paint_quad(fill(
-                    Bounds::new(point(text_left + x0, y_of(line)), size((x1 - x0).max(px(2.)), lh)),
-                    match_color,
-                ));
+                for (i, row) in rows.iter().enumerate().filter(|(_, r)| r.no == line) {
+                    let (from, to) = (c0.max(row.col0), c1.min(row.end_col()));
+                    if from < to {
+                        let (x0, x1) = (row.x(from), row.x(to));
+                        window.paint_quad(fill(
+                            Bounds::new(point(text_left + x0, y_of(i)), size((x1 - x0).max(px(2.)), lh)),
+                            match_color,
+                        ));
+                    }
+                }
             }
 
             // Selections.
             let sel_color = hsla(theme.selection);
             for s in sels.iter().filter(|s| !s.empty) {
                 let ((l0, c0), (l1, c1)) = (s.start, s.end);
-                for line in l0.max(first_line)..=l1.min(last_visible) {
-                    let Some(row) = rows.get(line - first_line) else { continue };
-                    let from_col = if line == l0 { c0 } else { 0 };
-                    let (to_col, newline_pad) =
-                        if line == l1 { (c1, 0.0) } else { (row.line.chars().count(), cell_w) };
-                    let x = |col: usize| row.shaped.x_for_index(row.exp.display_of(byte_of_col(&row.line, col)));
-                    let (x0, x1) = (x(from_col), x(to_col) + px(newline_pad));
+                for (i, row) in rows.iter().enumerate().filter(|(_, r)| (l0..=l1).contains(&r.no)) {
+                    let from = if row.no == l0 { c0.max(row.col0) } else { row.col0 };
+                    let ends_here = row.no == l1 && c1 <= row.end_col();
+                    let to = if row.no == l1 { c1.min(row.end_col()) } else { row.end_col() };
+                    // A selected line break shows as one extra cell.
+                    let pad = if !ends_here && row.no < l1 && row.last { cell_w } else { 0.0 };
+                    if from > to || (from == to && pad == 0.0) {
+                        continue;
+                    }
+                    let (x0, x1) = (row.x(from), row.x(to) + px(pad));
                     window.paint_quad(fill(
-                        Bounds::new(point(text_left + x0, y_of(line)), size((x1 - x0).max(px(0.)), lh)),
+                        Bounds::new(point(text_left + x0, y_of(i)), size((x1 - x0).max(px(0.)), lh)),
                         sel_color,
                     ));
                 }
@@ -2031,7 +2263,17 @@ impl gpui::Element for EditorElement {
 
             // Text.
             for (i, row) in rows.iter().enumerate() {
-                let _ = row.shaped.paint(point(text_left, y_of(first_line + i)), lh, window, cx);
+                let _ = row.shaped.paint(point(text_left + row.x0, y_of(i)), lh, window, cx);
+            }
+            // A folded block shows as a mark after its first line.
+            for &i in &frame.folded {
+                let row = &rows[i];
+                let x = text_left + row.x(row.end_col()) + px(cell_w);
+                window.paint_quad(fill(Bounds::new(point(x, y_of(i) + px(3.)), size(px(cell_w * 3.0), lh - px(6.))), hsla(theme.selection)));
+                for dot in 0..3 {
+                    let at = point(x + px(cell_w * (0.5 + dot as f32) - 1.0), y_of(i) + lh / 2.0 - px(1.));
+                    window.paint_quad(fill(Bounds::new(at, size(px(2.), px(2.))), hsla(theme.foreground)));
+                }
             }
 
             // Carets.
@@ -2039,12 +2281,8 @@ impl gpui::Element for EditorElement {
                 let caret = hsla(theme.caret);
                 for s in &sels {
                     let (line, col) = s.head;
-                    let Some(row) = line.checked_sub(first_line).and_then(|i| rows.get(i)) else { continue };
-                    let x = row.shaped.x_for_index(row.exp.display_of(byte_of_col(&row.line, col)));
-                    window.paint_quad(fill(
-                        Bounds::new(point(text_left + x, y_of(line)), size(px(2.), lh)),
-                        caret,
-                    ));
+                    let Some((i, row)) = rows.iter().enumerate().find(|(_, r)| r.holds(line, col)) else { continue };
+                    window.paint_quad(fill(Bounds::new(point(text_left + row.x(col), y_of(i)), size(px(2.), lh)), caret));
                 }
             }
         });
@@ -2054,16 +2292,15 @@ impl gpui::Element for EditorElement {
             Bounds::new(bounds.origin, size(px(frame.gutter_w), bounds.size.height)),
             hsla(theme.background),
         ));
-        for (i, num) in frame.numbers.iter().enumerate() {
-            let line = frame.first_line + i;
+        for (i, num) in &frame.numbers {
             let x = bounds.left() + px(frame.gutter_w - GUTTER_PAD_RIGHT) - num.width;
-            if frame.current_lines.contains(&line) {
+            if frame.current_lines.contains(&rows[*i].no) {
                 window.paint_quad(fill(
-                    Bounds::new(point(bounds.left(), y_of(line)), size(px(frame.gutter_w), lh)),
+                    Bounds::new(point(bounds.left(), y_of(*i)), size(px(frame.gutter_w), lh)),
                     hsla(theme.line_highlight),
                 ));
             }
-            let _ = num.paint(point(x, y_of(line)), lh, window, cx);
+            let _ = num.paint(point(x, y_of(*i)), lh, window, cx);
         }
         // Change markers on the gutter's left edge: green added, blue modified, red deleted.
         for (line, kind) in &frame.marks {
@@ -2072,10 +2309,12 @@ impl gpui::Element for EditorElement {
                 ChangeKind::Modified => (0x3b82f6, 3.0, lh, px(0.)),
                 ChangeKind::Deleted => (0xf85149, 7.0, px(2.), px(-1.)),
             };
-            window.paint_quad(fill(
-                Bounds::new(point(bounds.left() + px(1.), y_of(*line) + dy), size(px(w), h)),
-                hsla(Rgb::hex(color)),
-            ));
+            for (i, _) in rows.iter().enumerate().filter(|(_, r)| r.no == *line) {
+                window.paint_quad(fill(
+                    Bounds::new(point(bounds.left() + px(1.), y_of(i) + dy), size(px(w), h)),
+                    hsla(Rgb::hex(color)),
+                ));
+            }
         }
 
         perf::note_paint(started, self.editor.read(cx).last_input);
@@ -2120,14 +2359,22 @@ fn severity_color(s: Severity) -> Hsla {
 }
 
 /// Display-byte ranges (in the tab-expanded line) to underline, with their colors.
+#[cfg(test)]
 fn squiggle_ranges(line: &str, exp: &Expanded, marks: &[LineMark]) -> Vec<(usize, usize, Hsla)> {
+    squiggle_in(line, exp, 0, usize::MAX, marks)
+}
+
+/// [`squiggle_ranges`] for a row showing chars `start..end` of `line`; `exp` is that piece expanded.
+fn squiggle_in(line: &str, exp: &Expanded, start: usize, end: usize, marks: &[LineMark]) -> Vec<(usize, usize, Hsla)> {
     let chars = line.chars().count();
     if chars == 0 {
         return Vec::new();
     }
+    let end = end.min(chars);
+    let piece = &line[byte_of_col(line, start)..byte_of_col(line, end)];
     marks
         .iter()
-        .map(|&(from, to, sev)| {
+        .filter_map(|&(from, to, sev)| {
             let mut a = lsp_pos::utf16_to_char(line, from as usize).min(chars - 1);
             let mut b = if to == u32::MAX { chars } else { lsp_pos::utf16_to_char(line, to as usize).min(chars) };
             if b <= a {
@@ -2135,7 +2382,8 @@ fn squiggle_ranges(line: &str, exp: &Expanded, marks: &[LineMark]) -> Vec<(usize
                 b = (a + 1).min(chars);
                 a = b - 1;
             }
-            (exp.display_of(byte_of_col(line, a)), exp.display_of(byte_of_col(line, b)), severity_color(sev))
+            let (a, b) = (a.max(start), b.min(end));
+            (a < b).then(|| (exp.display_of(byte_of_col(piece, a - start)), exp.display_of(byte_of_col(piece, b - start)), severity_color(sev)))
         })
         .collect()
 }

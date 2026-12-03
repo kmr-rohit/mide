@@ -51,6 +51,10 @@ pub struct Layout {
     pub git_commits_width: f32,
     /// Points added to the configured font sizes (⌘+ / ⌘-).
     pub font_zoom: f32,
+    /// Wrap long lines in editors.
+    pub soft_wrap: bool,
+    /// Show the overview strip at the right of editors.
+    pub minimap: bool,
 }
 
 impl Default for Layout {
@@ -65,6 +69,8 @@ impl Default for Layout {
             git_locations_width: 200.0,
             git_commits_width: 380.0,
             font_zoom: 0.0,
+            soft_wrap: false,
+            minimap: false,
         }
     }
 }

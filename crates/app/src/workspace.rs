@@ -38,7 +38,7 @@ use crate::search_view::{SearchEvent, SearchView};
 
 actions!(
     workspace,
-    [Save, SaveAs, NewFile, FindInFiles, NewWindow, OpenFolderInNewWindow, SendSelectionToTerminal, SendPathToTerminal, StageHunk, RevertHunk, NextChange, PrevChange, GoToDefinition, GoToSymbol, FindReferences, RenameSymbol, ShowProblems, NextProblem, PrevProblem, CloseTab, NextTab, PrevTab, Quit, ToggleGit, OpenFolder, QuickOpen, CommandPalette, ToggleTerminal, NewTerminal, ToggleSidebar, CloseFolder, ToggleTheme, GotoLine, ZoomIn, ZoomOut, ZoomReset, SplitTerminal]
+    [Save, SaveAs, NewFile, FindInFiles, NewWindow, OpenFolderInNewWindow, SendSelectionToTerminal, SendPathToTerminal, StageHunk, RevertHunk, NextChange, PrevChange, GoToDefinition, GoToSymbol, FindReferences, RenameSymbol, ShowProblems, NextProblem, PrevProblem, CloseTab, NextTab, PrevTab, Quit, ToggleGit, OpenFolder, QuickOpen, CommandPalette, ToggleTerminal, NewTerminal, ToggleSidebar, CloseFolder, ToggleTheme, GotoLine, ZoomIn, ZoomOut, ZoomReset, SplitTerminal, ToggleWrap, ToggleMinimap]
 );
 
 /// Payload for dragging the terminal panel by its header to another dock.
@@ -1625,7 +1625,11 @@ impl Workspace {
         })
         .detach();
         let root = self.root.clone();
-        editor.update(cx, |ed, cx| ed.set_repo(root, cx));
+        let wrap = self.layout.soft_wrap;
+        editor.update(cx, |ed, cx| {
+            ed.set_repo(root, cx);
+            ed.set_wrap(wrap, cx);
+        });
         self.tabs.push(editor);
     }
 
@@ -2456,6 +2460,18 @@ impl Workspace {
         self.flash(format!("Font size {} pt", fonts::editor_size()), cx);
     }
 
+    fn toggle_wrap(&mut self, cx: &mut Context<Self>) {
+        self.layout.soft_wrap = !self.layout.soft_wrap;
+        self.layout.save();
+        let wrap = self.layout.soft_wrap;
+        for editor in self.tabs.clone() {
+            editor.update(cx, |ed, cx| ed.set_wrap(wrap, cx));
+        }
+        let long = self.active_editor().is_some_and(|e| e.read(cx).buffer.len_lines() > crate::display::MAX_WRAP_LINES);
+        let note = if wrap && long { " (not applied to this file: it has too many lines)" } else { "" };
+        self.flash(format!("Soft wrap {}{note}", if wrap { "on" } else { "off" }), cx);
+    }
+
     /// Open `~/.config/mide/keymap.toml`, creating it from the template first.
     fn edit_keymap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = crate::keymap::path() else { return };
@@ -3029,6 +3045,9 @@ impl Workspace {
             cmd("View: Light Theme", "", Command::ThemeLight),
             cmd("View: Dark Theme", "", Command::ThemeDark),
             cmd("View: Toggle Light/Dark Theme", "⌘⌥T", Command::ToggleTheme),
+            cmd("View: Toggle Soft Wrap", "⌥Z", Command::ToggleWrap),
+            cmd("View: Fold / Unfold Block", "⌥⌘[", Command::ToggleFold),
+            cmd("View: Unfold All", "⌥⌘]", Command::UnfoldAll),
             cmd("View: Zoom In", "⌘+", Command::ZoomIn),
             cmd("View: Zoom Out", "⌘-", Command::ZoomOut),
             cmd("View: Reset Zoom", "⌘0", Command::ZoomReset),
@@ -3171,6 +3190,17 @@ impl Workspace {
                 Command::ThemeLight => self.set_theme(theme::Mode::Light, cx),
                 Command::ThemeDark => self.set_theme(theme::Mode::Dark, cx),
                 Command::ToggleTheme => self.toggle_theme(&ToggleTheme, window, cx),
+                Command::ToggleWrap => self.toggle_wrap(cx),
+                Command::ToggleFold => {
+                    if let Some(ed) = self.active_editor().cloned() {
+                        ed.update(cx, |ed, cx| ed.toggle_fold(cx));
+                    }
+                }
+                Command::UnfoldAll => {
+                    if let Some(ed) = self.active_editor().cloned() {
+                        ed.update(cx, |ed, cx| ed.unfold_all(cx));
+                    }
+                }
                 Command::ZoomIn => self.zoom(Some(1.0), cx),
                 Command::ZoomOut => self.zoom(Some(-1.0), cx),
                 Command::ZoomReset => self.zoom(None, cx),
@@ -3773,6 +3803,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_theme))
             .on_action(cx.listener(|this, _: &SplitTerminal, window, cx| this.split_terminal(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleWrap, _, cx| this.toggle_wrap(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(Some(1.0), cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(Some(-1.0), cx)))
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(None, cx)))

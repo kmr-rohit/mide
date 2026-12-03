@@ -70,11 +70,32 @@ pub fn old_text(old: &str, c: &Change) -> String {
     lines_of(old)[c.old.clone()].concat()
 }
 
+/// The part of change `c` that covers the selected lines of the new text (`selected` is a line
+/// range there). Lines are paired one to one from the top of the hunk; extra new lines are
+/// additions. A pure deletion is taken whole when the selection touches the spot. `None` when
+/// the selection misses the change.
+pub fn partial_change(c: &Change, selected: &Range<usize>) -> Option<Change> {
+    if c.new.is_empty() {
+        return (selected.start <= c.new.start && c.new.start <= selected.end).then(|| c.clone());
+    }
+    let (from, to) = (selected.start.max(c.new.start), selected.end.min(c.new.end));
+    if from >= to {
+        return None;
+    }
+    let (a, b) = (from - c.new.start, to - c.new.start);
+    let old_len = c.old.len();
+    // Taking the hunk's last new line takes whatever old lines are left over too.
+    let old_to = if b == c.new.len() { old_len } else { b.min(old_len) };
+    Some(Change { old: c.old.start + a.min(old_len)..c.old.start + old_to, new: from..to })
+}
+
 /// A zero-context unified diff of just this change, for `git apply --cached --unidiff-zero`.
 pub fn hunk_patch(rel_path: &str, old: &str, new: &str, c: &Change) -> String {
     let (ol, nl) = (lines_of(old), lines_of(new));
     // With no lines on a side, git wants the line *before* the spot; otherwise the first line (1-based).
-    let start = |r: &Range<usize>| if r.is_empty() { r.start } else { r.start + 1 };
+    // The new side is numbered as if this were the only change: other hunks (not being applied) shift
+    // the working file's numbers, and git places a context-free insertion by them.
+    let start = |r: &Range<usize>| if r.is_empty() { c.old.start } else { c.old.start + 1 };
     let mut p = format!(
         "--- a/{rel_path}\n+++ b/{rel_path}\n@@ -{},{} +{},{} @@\n",
         start(&c.old),
@@ -304,5 +325,64 @@ mod tests {
         assert_eq!(b.len(), 8);
         assert!(b[0].committed && b[0].author == "T" && b[0].summary == "base");
         assert!(!b[1].committed);
+    }
+
+    #[test]
+    fn staging_a_later_insertion_ignores_earlier_unstaged_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let o = Command::new("git").current_dir(dir.path()).args(args).output().unwrap();
+            assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "T"]);
+        let file = dir.path().join("f.txt");
+        let base = "1\n2\n3\n4\n5\n6\n";
+        std::fs::write(&file, base).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "base"]);
+        // Three lines added near the top (left unstaged) and one near the bottom.
+        let edited = "1\nA\nB\nC\n2\n3\n4\n5\nZ\n6\n";
+        std::fs::write(&file, edited).unwrap();
+        let changes = diff_lines(base, edited);
+        assert_eq!(changes.len(), 2);
+        crate::ops::stage_patch(dir.path(), &hunk_patch("f.txt", base, edited, &changes[1])).unwrap();
+        assert_eq!(index_text(dir.path(), &file).unwrap(), "1\n2\n3\n4\n5\nZ\n6\n");
+    }
+
+    #[test]
+    fn selected_lines_of_a_hunk_can_be_staged_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let o = Command::new("git").current_dir(dir.path()).args(args).output().unwrap();
+            assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "T"]);
+        let file = dir.path().join("f.txt");
+        let base = "1\n2\n3\n4\n";
+        // Lines 2 and 3 are rewritten and two lines are added, all in one hunk.
+        let edited = "1\nB\nC\nD\nE\n4\n";
+        for (select, want) in [
+            (1..2, "1\nB\n3\n4\n"),           // the first rewritten line only
+            (2..3, "1\n2\nC\n4\n"),           // the second only
+            (3..4, "1\n2\n3\nD\n4\n"),       // one added line only
+            (4..9, "1\n2\n3\nE\n4\n"),       // the last added line, selection running past the hunk
+            (0..9, edited),                     // everything
+        ] {
+            std::fs::write(&file, base).unwrap();
+            git(&["add", "."]);
+            git(&["commit", "-qm", "base", "--allow-empty"]);
+            std::fs::write(&file, edited).unwrap();
+            let changes = diff_lines(base, edited);
+            assert_eq!(changes.len(), 1, "{changes:?}");
+            let part = partial_change(&changes[0], &select).unwrap();
+            crate::ops::stage_patch(dir.path(), &hunk_patch("f.txt", base, edited, &part)).unwrap();
+            assert_eq!(index_text(dir.path(), &file).unwrap(), want, "selecting {select:?} gave {part:?}");
+            git(&["reset", "-q", "--hard"]);
+        }
+        assert!(partial_change(&diff_lines(base, edited)[0], &(0..1)).is_none(), "a selection outside the hunk");
     }
 }

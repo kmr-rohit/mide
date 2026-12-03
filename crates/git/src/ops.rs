@@ -211,6 +211,57 @@ pub fn merge(root: &Path, branch: &str) -> OpResult {
     run(root, &["merge", "--no-edit", branch], None)
 }
 
+/// Local branch names.
+pub fn local_branches(root: &Path) -> Result<Vec<String>, String> {
+    Ok(run(root, &["for-each-ref", "--format=%(refname:short)", "refs/heads"], None)?.lines().map(str::to_owned).collect())
+}
+
+pub fn rename_branch(root: &Path, old: &str, new: &str) -> OpResult {
+    let new = new.trim();
+    run(root, &["check-ref-format", "--branch", new], None).map_err(|_| format!("'{new}' is not a valid branch name"))?;
+    run(root, &["branch", "-m", old, new], None)
+}
+
+/// Delete a local branch. Without `force`, git refuses if its commits are not merged anywhere.
+pub fn delete_branch(root: &Path, name: &str, force: bool) -> OpResult {
+    run(root, &["branch", if force { "-D" } else { "-d" }, "--", name], None)
+}
+
+/// Replay the current branch's commits on top of `onto`. On conflicts git stops mid-way:
+/// resolve, stage, then [`rebase_continue`] (or [`rebase_abort`]).
+pub fn rebase(root: &Path, onto: &str) -> OpResult {
+    run(root, &["rebase", onto], None)
+}
+
+pub fn rebase_continue(root: &Path) -> OpResult {
+    run(root, &["rebase", "--continue"], None)
+}
+
+pub fn rebase_abort(root: &Path) -> OpResult {
+    run(root, &["rebase", "--abort"], None)
+}
+
+pub fn rebase_skip(root: &Path) -> OpResult {
+    run(root, &["rebase", "--skip"], None)
+}
+
+/// Abort a merge that stopped on conflicts.
+pub fn merge_abort(root: &Path) -> OpResult {
+    run(root, &["merge", "--abort"], None)
+}
+
+/// Files with unresolved conflicts, relative to the repository root.
+pub fn conflicted_files(root: &Path) -> Result<Vec<String>, String> {
+    Ok(run(root, &["diff", "--name-only", "--diff-filter=U"], None)?.lines().map(str::to_owned).collect())
+}
+
+/// Commits on every branch, newest first: (hash, "subject — author, date").
+pub fn history(root: &Path, limit: usize) -> Result<Vec<(String, String)>, String> {
+    let n = format!("-n{limit}");
+    let out = run(root, &["log", "--all", &n, "--date=short", "--format=%H%x09%s — %an, %ad"], None)?;
+    Ok(out.lines().filter_map(|l| l.split_once('\t')).map(|(h, t)| (h.to_owned(), t.to_owned())).collect())
+}
+
 /// Stash tracked and untracked changes.
 pub fn stash_push(root: &Path, message: &str) -> OpResult {
     if message.trim().is_empty() {
@@ -253,6 +304,44 @@ mod tests {
 
     fn write(d: &Path, name: &str, text: &str) {
         fs::write(d.join(name), text).unwrap();
+    }
+
+    #[test]
+    fn branches_are_renamed_deleted_and_rebased_with_conflicts() {
+        let d = repo();
+        let p = d.path();
+        write(p, "f", "base\n");
+        stage_all(p).unwrap();
+        commit(p, "base", false).unwrap();
+        create_branch(p, "topic", None).unwrap();
+        write(p, "f", "topic\n");
+        stage_all(p).unwrap();
+        commit(p, "on topic", false).unwrap();
+        switch_branch(p, "master").unwrap();
+        assert!(delete_branch(p, "topic", false).is_err(), "unmerged work is protected");
+        rename_branch(p, "topic", "feature").unwrap();
+        assert!(rename_branch(p, "feature", "bad name").is_err());
+        assert_eq!(local_branches(p).unwrap(), ["feature", "master"]);
+
+        // Both sides change the same line: rebasing stops on a conflict.
+        write(p, "f", "master\n");
+        stage_all(p).unwrap();
+        commit(p, "on master", false).unwrap();
+        switch_branch(p, "feature").unwrap();
+        assert!(rebase(p, "master").is_err());
+        assert_eq!(conflicted_files(p).unwrap(), ["f"]);
+        rebase_abort(p).unwrap();
+        assert!(conflicted_files(p).unwrap().is_empty());
+        assert!(rebase(p, "master").is_err());
+        write(p, "f", "both\n");
+        stage(p, &["f".to_owned()]).unwrap();
+        rebase_continue(p).unwrap();
+        let log = history(p, 10).unwrap();
+        assert!(log.iter().any(|(h, t)| h.len() == 40 && t.starts_with("on topic — T, ")), "{log:?}");
+
+        switch_branch(p, "master").unwrap();
+        delete_branch(p, "feature", true).unwrap();
+        assert_eq!(local_branches(p).unwrap(), ["master"]);
     }
 
     fn files(s: &str) -> Vec<String> {

@@ -777,6 +777,7 @@ fn pair_around(rope: &Rope, at: usize) -> bool {
 }
 
 mod lineops;
+pub mod conflict;
 pub mod search;
 mod smart;
 pub use smart::{detect_indent, Indent};

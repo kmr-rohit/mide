@@ -1,126 +1,116 @@
 <!--title: mide, a native code editor written in Rust-->
 <!--desc: A fast native macOS code editor in Rust. Sublime-style speed, with git history and terminal sessions in the same window.-->
 <!--layout: home-->
-<section class="hero">
-  <div class="wrap">
-    <div>
-      <h1>A native editor, written in Rust.</h1>
-      <p class="lead">Sublime-style speed with git and terminals in one window.</p>
-      <div class="actions">
-        <a class="btn" href="https://github.com/{{repo}}/releases/latest">Download for macOS</a>
-        <a class="btn btn-quiet" href="guide.html">Read the docs</a>
-      </div>
+<div class="tiles">
+
+<section class="tile-row hero">
+  <div class="tile hero-copy">
+    <img src="assets/icon-128.png" alt="The mide icon: a teal letter m followed by a yellow text cursor" width="72" height="72">
+    <h1>Meet mide. <span>A native code editor, written in Rust<i class="caret" aria-hidden="true"></i></span></h1>
+    <div class="actions">
+      <a class="btn" href="https://github.com/{{repo}}/releases/latest">Download for macOS</a>
+      <a class="btn btn-quiet" href="guide.html">Docs</a>
     </div>
-    <div class="hero-figures">
-      <img src="assets/icon-128.png" alt="The mide icon: a teal letter m followed by a yellow text cursor" width="104" height="104">
-      {{hero_figures}}
-    </div>
+    <p class="fineprint">Version {{version}}. macOS 12 or later, Apple Silicon and Intel. Free and open source.</p>
+  </div>
+  <div class="tile hero-stage">
+    <img src="assets/shot-terminal.png" width="2880" height="1800" alt="mide with a Rust file open on the left and a terminal session docked on the right.">
   </div>
 </section>
 
-<section class="section">
-  <div class="wrap">
-    <h2>See it at work.</h2>
-    <p class="intro">An editor, the git history and a terminal running an agent, in one native window.</p>
+<section class="tile night intro-tile">
+  <div class="pad">
+    <p class="statement"><strong>mide is an editor for the part of the job you repeat all day: open, find, change, commit, run.</strong> Git history and real terminals live in the same window, so an agent, your tests and your diff sit side by side.</p>
+    <p class="statement dim">No web view and no Electron. The installer is {{pkg_size}}.</p>
     <figure class="showcase">
-      <video controls muted loop playsinline preload="metadata" poster="assets/mide-demo-poster.jpg" width="1280" height="800" aria-label="mide editing a Go project, browsing its git history, then asking GitHub Copilot a question in the docked terminal">
+      <video controls muted loop playsinline preload="metadata" poster="assets/mide-demo-poster.jpg" width="1920" height="1200" aria-label="mide opening a file, finding matches, a multi-cursor edit, split panes, the git window and a terminal docked on the right">
         <source src="assets/mide-demo.mp4" type="video/mp4">
       </video>
     </figure>
   </div>
 </section>
 
-<section class="section band">
-  <div class="wrap">
-    <h2>Where mide sits.</h2>
-    <p class="intro">Sublime is fast but leaves git and the terminal to other apps. VS Code has everything, and a lot you did not ask for. mide keeps the part you use every day.</p>
-    <div class="grid-3 compare">
-      <div>
-        <h3>Sublime Text</h3>
-        <p class="verdict">Minimal, but incomplete.</p>
-        <p>Fast and calm, with no built-in git and no real terminal. You switch apps to commit, review history or run an agent.</p>
-      </div>
-      <div>
-        <h3>VS Code</h3>
-        <p class="verdict">Complete, but overwhelming.</p>
-        <p>Extensions, panels, settings and a web runtime underneath. Powerful, though it takes setup and attention to keep it out of your way.</p>
-      </div>
-      <div class="compare-mide">
-        <h3>mide</h3>
-        <p class="verdict">What you need to build things.</p>
-        <p>A native, GPU-drawn editor with git integration, native terminals, and agentic CLIs such as Claude Code and GitHub Copilot, in one window.</p>
-      </div>
-    </div>
+<section class="tile reflex">
+  <div class="reflex-copy">
+    <h2>Your hands stay<br>on the keyboard.</h2>
+    <input type="radio" name="reflex" id="r-find" checked>
+    <label for="r-find"><kbd>⌘F</kbd> Find and replace</label>
+    <p class="r-find">Regular expressions, whole words and case, with a live match count. Large files are searched on every core, off the interface thread.</p>
+    <input type="radio" name="reflex" id="r-palette">
+    <label for="r-palette"><kbd>⇧⌘P</kbd> Run any command</label>
+    <p class="r-palette">Type a few letters and the command is there, with its shortcut beside it so you learn it as you go.</p>
+    <input type="radio" name="reflex" id="r-lsp">
+    <label for="r-lsp"><kbd>F12</kbd> Jump to the definition</label>
+    <p class="r-lsp">Language servers underline errors, complete as you type, find references and rename across the folder.</p>
+    <div class="actions"><a class="btn btn-quiet" href="guide.html">Every shortcut</a></div>
+  </div>
+  <div class="reflex-stage">
+    <img class="r-find" src="assets/shot-find.png" width="2880" height="1800" alt="The find bar over a Rust file, showing match 1 of 11." loading="lazy">
+    <img class="r-palette" src="assets/shot-palette.png" width="2880" height="1800" alt="The command palette listing language commands and their shortcuts." loading="lazy">
+    <img class="r-lsp" src="assets/shot-lsp.png" width="2880" height="1800" alt="A syntax error underlined in red, with the message in the status bar." loading="lazy">
   </div>
 </section>
 
-<section class="section">
-  <div class="wrap">
-    <h2>Fast where you feel it.</h2>
-    <p class="intro">Measured on a real build, not estimated, and every number can be reproduced.</p>
+<div class="tile-row halves">
+  <section class="tile feature">
+    <a class="crop crop-left" href="git.html"><img src="assets/shot-git.png" width="2880" height="1800" alt="The git window with the commit graph and side-by-side diffs." loading="lazy"></a>
+    <p class="statement"><strong>Git history you can act on.</strong> A commit graph, side-by-side diffs, line-by-line staging, rebase and conflict resolution. <a href="git.html">Git in mide</a></p>
+  </section>
+  <section class="tile feature">
+    <a class="crop crop-right" href="terminal.html"><img src="assets/shot-terminal.png" width="2880" height="1800" alt="A terminal showing the git log, docked beside the editor." loading="lazy"></a>
+    <p class="statement"><strong>Terminals that dock anywhere.</strong> Real sessions for your shell, Claude Code, GitHub Copilot or vim. Split them, search them, ⌘-click a path to open it. <a href="terminal.html">Terminal in mide</a></p>
+  </section>
+</div>
+
+<section class="tile night speed">
+  <div class="pad">
+    <p class="statement"><strong>Fast where you feel it.</strong> Measured on a real build, not estimated, and every number can be reproduced.</p>
+    <div class="speed-big">{{hero_figures}}</div>
     {{bench_cards}}
     <div class="actions"><a class="btn btn-quiet" href="performance.html">See every benchmark</a></div>
   </div>
 </section>
 
-<section class="section band">
-  <div class="wrap">
-    <h2>One window for the whole job.</h2>
-    <div class="grid-3">
-      <div>
-        <h3>An editor with Sublime's reflexes</h3>
-        <p>Multi-cursor, regex find and replace, line commands and the shortcuts you already know. Colors come from Sublime syntax definitions.</p>
-      </div>
-      <div>
-        <h3>Git history you can act on</h3>
-        <p>A commit graph, side-by-side diffs, staging, commit, push, pull, branches and stash, without leaving the editor.</p>
-      </div>
-      <div>
-        <h3>Terminals that dock anywhere</h3>
-        <p>Real sessions for your shell, Claude Code, GitHub Copilot or vim. Drag the panel to the bottom, left or right.</p>
-      </div>
-    </div>
+<section class="tile-row thirds compare" aria-label="How mide compares">
+  <div class="tile pad">
+    <h3>Sublime Text</h3>
+    <p class="statement"><strong>Minimal, but incomplete.</strong> Fast and calm, with no built-in git and no real terminal. You switch apps to commit, review history or run an agent.</p>
+  </div>
+  <div class="tile pad">
+    <h3>VS Code</h3>
+    <p class="statement"><strong>Complete, but overwhelming.</strong> Extensions, panels, settings and a web runtime underneath. Powerful, though it takes attention to keep it out of your way.</p>
+  </div>
+  <div class="tile pad night">
+    <h3>mide</h3>
+    <p class="statement"><strong>What you need to build things.</strong> A native, GPU-drawn editor with git, terminals and agent CLIs in one window.</p>
   </div>
 </section>
 
-<section class="section">
-  <div class="wrap">
-    <h2>A closer look.</h2>
-    <p class="intro">Screenshots of mide working on its own source code.</p>
-    <div class="shots">
-      <figure class="shot"><a href="guide.html#find-and-replace"><img src="assets/shot-find.png" width="1800" height="1131" style="height:auto" alt="The find bar over a Rust file, '1 of 11'." loading="lazy"></a><figcaption>Find and replace, with regular expressions.</figcaption></figure>
-      <figure class="shot"><a href="guide.html#language-servers"><img src="assets/shot-lsp.png" width="1800" height="1131" style="height:auto" alt="A syntax error underlined in red, with the message in the status bar." loading="lazy"></a><figcaption>Language servers: errors under the caret, F12 and ⌘-click for definitions.</figcaption></figure>
-      <figure class="shot"><a href="git.html"><img src="assets/shot-git.png" width="1800" height="1131" style="height:auto" alt="The git window with the commit graph and side-by-side diffs." loading="lazy"></a><figcaption>Git: history, side-by-side diffs, staging and commit.</figcaption></figure>
-      <figure class="shot"><a href="terminal.html"><img src="assets/shot-terminal.png" width="1800" height="1131" style="height:auto" alt="A terminal docked beside the editor." loading="lazy"></a><figcaption>A real terminal, docked where you want it.</figcaption></figure>
-    </div>
-  </div>
+<section class="tile pad">
+  <h2 class="visually-hidden">What else is in it</h2>
+  <ul class="icons">
+    <li><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="9" width="36" height="30" rx="4"/><path d="M6 17h36"/><path d="M23 24l12 5-5 2-2 5z"/></svg><b>Native</b><span>Drawn on the GPU, with no web view.</span></li>
+    <li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M18 18h12v12H18zM18 18h-4a5 5 0 1 1 4-4zM30 18v-4a5 5 0 1 1 4 4zM30 30h4a5 5 0 1 1-4 4zM18 30v4a5 5 0 1 1-4-4z"/></svg><b>Keyboard first</b><span>Shortcuts you know, and your own keymap.</span></li>
+    <li><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="9" width="36" height="30" rx="4"/><path d="M24 9v30M24 24h18"/></svg><b>Split panes</b><span>Two files, or two terminals, side by side.</span></li>
+    <li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 13h32M8 22h27a6 6 0 0 1 0 12H24m4-5l-5 5 5 5M8 34h8"/></svg><b>Room for long lines</b><span>Soft wrap, folding, zoom and a minimap.</span></li>
+    <li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M17 12L6 24l11 12M31 12l11 12-11 12M27 9l-6 30"/></svg><b>Language servers</b><span>Completion, definitions, rename and problems.</span></li>
+    <li><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="16"/><path d="M24 8a16 16 0 0 1 0 32z" class="solid"/></svg><b>Light and dark</b><span>Follows your Mac, terminal included.</span></li>
+    <li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M13 6h16l8 8v28H13zM29 6v8h8M19 24h12M19 31h12"/></svg><b>Plain config</b><span><a href="configuration.html">TOML files</a> you can read and share.</span></li>
+    <li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 7l17 9-17 9-17-9zM7 24l17 9 17-9M7 32l17 9 17-9"/></svg><b>Open source</b><span>MIT licensed. <a href="architecture.html">See how it is built</a>.</span></li>
+  </ul>
 </section>
 
-<section class="section">
-  <div class="wrap">
-    <h2>Rust, drawn on the GPU.</h2>
-    <div class="grid-2">
-      <div>
-        <p class="muted">No web view and no Electron. Text lives in a rope, highlighting is incremental, the terminal sleeps until output arrives, and git work stays off the interface thread.</p>
-        <div class="actions"><a class="btn btn-quiet" href="architecture.html">How it is built</a></div>
-      </div>
-      <div>
-        <p class="muted">The installer is {{pkg_size}}. Dark and light themes follow your Mac, and the terminal changes with them.</p>
-        <div class="actions"><a class="btn btn-quiet" href="configuration.html">Configure it in TOML</a></div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section class="section band">
-  <div class="wrap">
+<section class="closing">
+  <div class="closing-title">
+    <img src="assets/icon-128.png" alt="" width="72" height="72">
     <h2>Install in a minute.</h2>
-    <p class="intro">One command installs it on Apple Silicon or Intel, then start from any terminal.</p>
-    <pre><code>curl -fsSL -o /tmp/mide.pkg https://github.com/{{repo}}/releases/latest/download/mide-{{version}}-universal.pkg && sudo installer -pkg /tmp/mide.pkg -target /</code></pre>
-    <pre data-nocopy><code>mide ~/code/my-project</code></pre>
-    <div class="actions">
-      <a class="btn" href="https://github.com/{{repo}}/releases/latest">Download for macOS</a>
-      <a class="btn btn-quiet" href="install.html">Installation guide</a>
-    </div>
+  </div>
+  <pre><code>curl -fsSL https://raw.githubusercontent.com/{{repo}}/main/scripts/install.sh | sh</code></pre>
+  <p class="fineprint">The script downloads the latest release, checks its checksum and adds the <code>mide</code> command. Then run <code>mide .</code> in a project folder.</p>
+  <div class="actions">
+    <a class="btn" href="https://github.com/{{repo}}/releases/latest">Download for macOS</a>
+    <a class="btn btn-quiet" href="install.html">Installation guide</a>
   </div>
 </section>
+
+</div>

@@ -17,7 +17,8 @@ Last updated: 2026-12-03
 - [~] **Manual pass in the app** (owner: me). Checked on screen: soft wrap, folding, zoom, minimap, split panes, completion, accept with Tab, hover.
       **Not yet tried on screen:** go to symbol, references, rename, problems list, custom server, mouse hover, minimap dragging, clicking between panes,
       every git palette command, terminal search, ⌘-click links, terminal split, send diff, folding marker with git changes, IME input in wrapped text.
-- [~] Release: bumped, dated, merged to `main`, tagged `v0.4.0`; verify the published release.
+- [x] Release: 0.4.0 published. Verified with the one-line installer into temporary folders: it picks the DMG, the checksum matches, the app is 0.4.0 and universal (arm64 + x86_64), and `mide.rb` is attached.
+- [x] Website: homepage redesigned as a stack of tiles, with new 0.4.0 screenshots and demo video (PR #1).
 - [ ] Next (0.5.0, proposed): git in the left sidebar (changes and commit box above a compact graph, toolbar icons, diffs as tabs).
 - [ ] Dock shows two mide icons when opening a new window: not reproduced; need a screenshot or `ps` output. Old copies under `target/` are also registered as apps.
 
@@ -40,7 +41,7 @@ Distribution
 Show it
 - [x] Screenshots of the editor, language servers, git, terminal and palette are on the site and in the README (taken from mide on its own source; the git one has the committer email painted out).
 - [x] The homepage already has a demo video (`site-src/assets/mide-demo.mp4`, a Go project, git history and Copilot in the terminal). The README does not show it yet.
-- [~] A newer demo recording (owner: me). `scripts/demo.sh record` prepares the 1M-line file and plays a scripted run while `screencapture` records the screen (needs Accessibility and Screen Recording permission; it only types while mide is frontmost). **Not run yet**: rehearse with `scripts/demo.sh play`, then record, then convert with ffmpeg (commands in the script header). Add the GIF to the README and site.
+- [~] A newer demo recording (owner: me). `scripts/demo.sh record` prepares the 1M-line file and plays a scripted run while `screencapture` records the screen (needs Accessibility and Screen Recording permission; it only types while mide is frontmost). It now also writes `dist/demo/demo.json` (window position and a time mark per step), which the Remotion project in `demo/` uses to cut the launch video; until there is a recording, `demo/` builds the video from the screenshots. **Not recorded yet**: rehearse with `scripts/demo.sh play`, record, then `cd demo && npm run render`. The site has a new 57 s demo; the launch videos for social posts render into `demo/out/` (not committed). Still to do: add a video to the README.
 - [ ] Head-to-head benchmark page: the same 1M-line file in mide, Zed, VS Code and Sublime, with the method and script published and
       the cases mide loses included (owner: claude for the script and page, me for running it on the other editors).
 - [x] README comparison table, honest about the gaps (LSP, extensions, macOS only).

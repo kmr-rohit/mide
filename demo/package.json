@@ -1,0 +1,25 @@
+{
+  "name": "mide-demo",
+  "private": true,
+  "description": "The mide product video, made with Remotion. See README.md.",
+  "type": "module",
+  "scripts": {
+    "sync": "node scripts/sync.mjs",
+    "studio": "npm run sync && remotion studio",
+    "render": "npm run sync && remotion render Launch out/mide-launch.mp4",
+    "render:square": "npm run sync && remotion render LaunchSquare out/mide-launch-square.mp4",
+    "render:gif": "npm run sync && remotion render Launch out/mide-launch.gif --codec=gif --every-nth-frame=2 --scale=0.5",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.548",
+    "@remotion/transitions": "^4.0.548",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.548"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "typescript": "^7.0.2"
+  }
+}

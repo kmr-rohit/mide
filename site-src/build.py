@@ -78,6 +78,26 @@ def bench_cards():
     return '<div class="bignums">' + "".join(cards) + "</div>"
 
 
+def home_stats():
+    """The home page's numbers: each counts down to its value and links to the data it comes from."""
+    data = "https://github.com/" + CFG["repo"] + "/blob/main/site-src/data/"
+    stats = [
+        (f'{APP["typing"]["frame_p50_ms"]:.1f} ms', "of work per keystroke", "app-perf.json"),
+        (fmt_ms(result("core: open file")["median_ms"]), "to open 1,000,000 lines", "bench.json"),
+        (f'{APP["idle_cpu_percent"]:.1f} %', "CPU when idle", "app-perf.json"),
+        (fmt_ms(result("syntax: cold jump")["median_ms"]), "to jump to line 100,000, with syntax colors", "bench.json"),
+        (f'{APP["scrolling"]["frame_p50_ms"]:.1f} ms', "of work per frame while scrolling", "app-perf.json"),
+        (fmt_ms(result("fuzzy: ⌘P over 100k paths, typical")["median_ms"]), "to search 100,000 file names per keystroke", "bench.json"),
+    ]
+    out = []
+    for value, label, src in stats:
+        num, _, unit = value.rpartition(" ")
+        count = f' data-count="{num}"' if num.replace(".", "", 1).isdigit() else ""
+        out.append(f'<div class="stat"><b{count}>{html.escape(num)}<small>{html.escape(unit)}</small></b>'
+                   f'<span>{html.escape(label)}</span><a class="verify" href="{data}{src}">verify → {src}</a></div>')
+    return "\n      ".join(out)
+
+
 def headline_cards():
     cards = [
         bignum(f'{APP["typing"]["frame_p50_ms"]:.1f} ms', "of work for each keystroke", "median, in the real app"),
@@ -141,6 +161,7 @@ SUBS = {
     "{{hero_figures}}": hero_figures(),
     "{{bench_cards}}": bench_cards(),
     "{{headline_cards}}": headline_cards(),
+    "{{home_stats}}": home_stats(),
     "{{bench_table}}": bench_table(),
     "{{app_table}}": app_table(),
     "{{machine}}": html.escape(BENCH["meta"]["machine"]),
@@ -186,7 +207,8 @@ def build_page(path):
         body = f'<div class="wrap page">{toc}<article class="prose">{body}</article></div>'
     key = path.stem
     nav = "\n".join(f'      <a href="{k}.html"{" aria-current=\"page\"" if k == key else ""}>{label}</a>' for k, label in NAV)
-    page = (SRC / "template.html").read_text()
+    # A standalone page is a whole document of its own (the home page); the rest share the template.
+    page = body if layout == "standalone" else (SRC / "template.html").read_text()
     for k, v in {"{{title}}": html.escape(meta["title"]), "{{desc}}": html.escape(meta["desc"]), "{{nav}}": nav, "{{body}}": body}.items():
         page = page.replace(k, v)
     for k, v in SUBS.items():

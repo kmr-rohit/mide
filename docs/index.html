@@ -5,164 +5,181 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mide, a native code editor written in Rust</title>
 <meta name="description" content="A fast native macOS code editor in Rust. Sublime-style speed, with git history and terminal sessions in the same window.">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="dark">
 <meta property="og:title" content="mide, a native code editor written in Rust">
 <meta property="og:description" content="A fast native macOS code editor in Rust. Sublime-style speed, with git history and terminal sessions in the same window.">
 <meta property="og:type" content="website">
+<meta property="og:image" content="https://kmr-rohit.github.io/mide/assets/mide-demo-poster.jpg">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
-<link rel="stylesheet" href="assets/style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Geist+Pixel&display=swap">
+<link rel="stylesheet" href="assets/home.css">
 <script>
-  // Apply the saved theme before first paint so there is no flash.
-  try { var t = localStorage.getItem('mide-theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+  document.documentElement.classList.add("js");
+  try { document.documentElement.dataset.motion = localStorage.getItem("motion") || (matchMedia("(prefers-reduced-motion: reduce)").matches ? "off" : "on"); } catch (e) {}
 </script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
-<header class="site-head">
-  <div class="wrap">
-    <a class="brand" href="index.html"><img src="assets/icon-64.png" alt="" width="32" height="32">mide</a>
-    <nav class="nav" aria-label="Main">
-      <a href="install.html">Install</a>
-      <a href="guide.html">Guide</a>
-      <a href="terminal.html">Terminal</a>
-      <a href="git.html">Git</a>
-      <a href="configuration.html">Configuration</a>
-      <a href="performance.html">Performance</a>
-      <a href="architecture.html">Architecture</a>
-      <a href="roadmap.html">Roadmap</a>
-      <button id="theme-toggle" type="button">Light theme</button>
-      <a class="nav-download" href="https://github.com/kmr-rohit/mide/releases/latest">Download</a>
-    </nav>
-  </div>
-</header>
-<main id="main">
-<div class="tiles">
 
-<section class="tile-row hero">
-  <div class="tile hero-copy">
-    <img src="assets/icon-128.png" alt="The mide icon: a teal letter m followed by a yellow text cursor" width="72" height="72">
-    <h1>Meet mide. <span>A native code editor, written in Rust<i class="caret" aria-hidden="true"></i></span></h1>
+<a class="skip" href="#main">Skip to content</a>
+<nav aria-label="Main">
+  <div class="wrap">
+    <a class="logo" href="index.html"><img src="assets/icon-128.png" alt="">mide</a>
+    <ul>
+      <li><a href="guide.html">Guide</a></li>
+      <li><a href="git.html">Git</a></li>
+      <li><a href="terminal.html">Terminal</a></li>
+      <li><a href="performance.html">Performance</a></li>
+      <li><a href="roadmap.html">Roadmap</a></li>
+    </ul>
+    <span class="spacer"></span>
+    <button class="chip" id="motion" type="button" aria-pressed="false">Motion: on</button>
+    <a class="chip" href="https://github.com/kmr-rohit/mide">GitHub ↗</a>
+    <a class="btn" href="https://github.com/kmr-rohit/mide/releases/latest">Download</a>
+  </div>
+</nav>
+
+<main id="main">
+<header class="hero">
+  <div class="wrap">
+    <p class="kicker"><b>v0.4.0</b> · macOS 12+ · Apple Silicon &amp; Intel · MIT</p>
+    <h1>Open. Find. Fix.<br><em>Ship.</em><i class="caret" aria-hidden="true"></i></h1>
+    <p class="sub">A native code editor for macOS, written in Rust. Git history and real terminals in the same window. No Electron, no web view.</p>
+
+    <div class="install" data-tabs>
+      <div class="tabs" role="tablist" aria-label="How to install">
+        <button role="tab" aria-selected="true" aria-controls="t-curl" id="b-curl">curl</button>
+        <button role="tab" aria-selected="false" aria-controls="t-dmg" id="b-dmg" tabindex="-1">download</button>
+        <button class="copy" type="button" data-copy>Copy</button>
+      </div>
+      <pre class="cmd" role="tabpanel" id="t-curl" aria-labelledby="b-curl"><span class="p">$ </span><span data-text>curl -fsSL https://raw.githubusercontent.com/kmr-rohit/mide/main/scripts/install.sh | sh</span>
+<span class="p">$ </span>mide .   <span class="c"># open the current folder</span></pre>
+      <pre class="cmd" role="tabpanel" id="t-dmg" aria-labelledby="b-dmg" hidden><span class="c"># the .dmg from the latest GitHub release</span>
+<span class="p">→ </span><span data-text>https://github.com/kmr-rohit/mide/releases/latest</span></pre>
+    </div>
     <div class="actions">
       <a class="btn" href="https://github.com/kmr-rohit/mide/releases/latest">Download for macOS</a>
-      <a class="btn btn-quiet" href="guide.html">Docs</a>
+      <a class="btn quiet" href="guide.html">Read the guide</a>
     </div>
-    <p class="fineprint">Version 0.4.0. macOS 12 or later, Apple Silicon and Intel. Free and open source.</p>
-  </div>
-  <div class="tile hero-stage">
-    <img src="assets/shot-terminal.png" width="2880" height="1800" alt="mide with a Rust file open on the left and a terminal session docked on the right.">
-  </div>
-</section>
 
-<section class="tile night intro-tile">
-  <div class="pad">
-    <p class="statement"><strong>mide is an editor for the part of the job you repeat all day: open, find, change, commit, run.</strong> Git history and real terminals live in the same window, so an agent, your tests and your diff sit side by side.</p>
-    <p class="statement dim">No web view and no Electron. The installer is about 6 MB.</p>
-    <figure class="showcase">
-      <video controls muted loop playsinline preload="metadata" poster="assets/mide-demo-poster.jpg" width="1920" height="1200" aria-label="mide opening a file, finding matches, a multi-cursor edit, split panes, the git window and a terminal docked on the right">
-        <source src="assets/mide-demo.mp4" type="video/mp4">
-      </video>
+    <figure class="showcase" id="showcase">
+      <div class="frame">
+                <video autoplay muted loop playsinline preload="metadata" poster="assets/mide-demo-poster.jpg" width="1920" height="1200" aria-label="mide opening a file, finding matches, a multi-cursor edit, split panes, the git window and a terminal docked on the right">
+          <source src="assets/mide-demo.mp4" type="video/mp4">
+        </video>
+      </div>
     </figure>
   </div>
-</section>
+</header>
 
-<section class="tile reflex">
-  <div class="reflex-copy">
-    <h2>Your hands stay<br>on the keyboard.</h2>
-    <input type="radio" name="reflex" id="r-find" checked>
-    <label for="r-find"><kbd>⌘F</kbd> Find and replace</label>
-    <p class="r-find">Regular expressions, whole words and case, with a live match count. Large files are searched on every core, off the interface thread.</p>
-    <input type="radio" name="reflex" id="r-palette">
-    <label for="r-palette"><kbd>⇧⌘P</kbd> Run any command</label>
-    <p class="r-palette">Type a few letters and the command is there, with its shortcut beside it so you learn it as you go.</p>
-    <input type="radio" name="reflex" id="r-lsp">
-    <label for="r-lsp"><kbd>F12</kbd> Jump to the definition</label>
-    <p class="r-lsp">Language servers underline errors, complete as you type, find references and rename across the folder.</p>
-    <div class="actions"><a class="btn btn-quiet" href="guide.html">Every shortcut</a></div>
-  </div>
-  <div class="reflex-stage">
-    <img class="r-find" src="assets/shot-find.png" width="2880" height="1800" alt="The find bar over a Rust file, showing match 1 of 11." loading="lazy">
-    <img class="r-palette" src="assets/shot-palette.png" width="2880" height="1800" alt="The command palette listing language commands and their shortcuts." loading="lazy">
-    <img class="r-lsp" src="assets/shot-lsp.png" width="2880" height="1800" alt="A syntax error underlined in red, with the message in the status bar." loading="lazy">
-  </div>
-</section>
-
-<div class="tile-row halves">
-  <section class="tile feature">
-    <a class="crop crop-left" href="git.html"><img src="assets/shot-git.png" width="2880" height="1800" alt="The git window with the commit graph and side-by-side diffs." loading="lazy"></a>
-    <p class="statement"><strong>Git history you can act on.</strong> A commit graph, side-by-side diffs, line-by-line staging, rebase and conflict resolution. <a href="git.html">Git in mide</a></p>
-  </section>
-  <section class="tile feature">
-    <a class="crop crop-right" href="terminal.html"><img src="assets/shot-terminal.png" width="2880" height="1800" alt="A terminal showing the git log, docked beside the editor." loading="lazy"></a>
-    <p class="statement"><strong>Terminals that dock anywhere.</strong> Real sessions for your shell, Claude Code, GitHub Copilot or vim. Split them, search them, ⌘-click a path to open it. <a href="terminal.html">Terminal in mide</a></p>
-  </section>
-</div>
-
-<section class="tile night speed">
-  <div class="pad">
-    <p class="statement"><strong>Fast where you feel it.</strong> Measured on a real build, not estimated, and every number can be reproduced.</p>
-    <div class="speed-big"><div class="figure"><b>4.6 ms</b><span>of work per keystroke</span></div><div class="figure"><b>65 ms</b><span>to open 1,000,000 lines</span></div><div class="figure"><b>0.6%</b><span>CPU when idle</span></div></div>
-    <div class="bignums"><div class="bignum"><b>12 ms</b><span>to jump to line 100,000</span><span class="note">with syntax colors</span></div><div class="bignum"><b>3.7 ms</b><span>of work per frame while scrolling</span><span class="note">median, in the real app</span></div><div class="bignum"><b>3.5 ms</b><span>to search 100,000 file names</span><span class="note">for each keystroke</span></div><div class="bignum"><b>382 ms</b><span>to take in 8 MB of terminal output</span><span class="note">from a real pty</span></div></div>
-    <div class="actions"><a class="btn btn-quiet" href="performance.html">See every benchmark</a></div>
-  </div>
-</section>
-
-<section class="tile-row thirds compare" aria-label="How mide compares">
-  <div class="tile pad">
-    <h3>Sublime Text</h3>
-    <p class="statement"><strong>Minimal, but incomplete.</strong> Fast and calm, with no built-in git and no real terminal. You switch apps to commit, review history or run an agent.</p>
-  </div>
-  <div class="tile pad">
-    <h3>VS Code</h3>
-    <p class="statement"><strong>Complete, but overwhelming.</strong> Extensions, panels, settings and a web runtime underneath. Powerful, though it takes attention to keep it out of your way.</p>
-  </div>
-  <div class="tile pad night">
-    <h3>mide</h3>
-    <p class="statement"><strong>What you need to build things.</strong> A native, GPU-drawn editor with git, terminals and agent CLIs in one window.</p>
-  </div>
-</section>
-
-<section class="tile pad">
-  <h2 class="visually-hidden">What else is in it</h2>
-  <ul class="icons">
-    <li><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="9" width="36" height="30" rx="4"/><path d="M6 17h36"/><path d="M23 24l12 5-5 2-2 5z"/></svg><b>Native</b><span>Drawn on the GPU, with no web view.</span></li>
-    <li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M18 18h12v12H18zM18 18h-4a5 5 0 1 1 4-4zM30 18v-4a5 5 0 1 1 4 4zM30 30h4a5 5 0 1 1-4 4zM18 30v4a5 5 0 1 1-4-4z"/></svg><b>Keyboard first</b><span>Shortcuts you know, and your own keymap.</span></li>
-    <li><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="9" width="36" height="30" rx="4"/><path d="M24 9v30M24 24h18"/></svg><b>Split panes</b><span>Two files, or two terminals, side by side.</span></li>
-    <li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 13h32M8 22h27a6 6 0 0 1 0 12H24m4-5l-5 5 5 5M8 34h8"/></svg><b>Room for long lines</b><span>Soft wrap, folding, zoom and a minimap.</span></li>
-    <li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M17 12L6 24l11 12M31 12l11 12-11 12M27 9l-6 30"/></svg><b>Language servers</b><span>Completion, definitions, rename and problems.</span></li>
-    <li><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="16"/><path d="M24 8a16 16 0 0 1 0 32z" class="solid"/></svg><b>Light and dark</b><span>Follows your Mac, terminal included.</span></li>
-    <li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M13 6h16l8 8v28H13zM29 6v8h8M19 24h12M19 31h12"/></svg><b>Plain config</b><span><a href="configuration.html">TOML files</a> you can read and share.</span></li>
-    <li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 7l17 9-17 9-17-9zM7 24l17 9 17-9M7 32l17 9 17-9"/></svg><b>Open source</b><span>MIT licensed. <a href="architecture.html">See how it is built</a>.</span></li>
-  </ul>
-</section>
-
-<section class="closing">
-  <div class="closing-title">
-    <img src="assets/icon-128.png" alt="" width="72" height="72">
-    <h2>Install in a minute.</h2>
-  </div>
-  <pre><code>curl -fsSL https://raw.githubusercontent.com/kmr-rohit/mide/main/scripts/install.sh | sh</code></pre>
-  <p class="fineprint">The script downloads the latest release, checks its checksum and adds the <code>mide</code> command. Then run <code>mide .</code> in a project folder.</p>
-  <div class="actions">
-    <a class="btn" href="https://github.com/kmr-rohit/mide/releases/latest">Download for macOS</a>
-    <a class="btn btn-quiet" href="install.html">Installation guide</a>
-  </div>
-</section>
-
-</div>
-
-</main>
-<footer class="site-foot">
+<section id="numbers" aria-labelledby="numbers-h">
   <div class="wrap">
-    <p>mide is open source under the MIT license. It is an independent project, not affiliated with Sublime HQ, Zed, GitHub or Anthropic.</p>
-    <nav aria-label="Footer">
-      <a href="https://github.com/kmr-rohit/mide">Source on GitHub</a>
-      <a href="https://github.com/kmr-rohit/mide/releases">Releases</a>
-      <a href="https://github.com/kmr-rohit/mide/issues">Report a problem</a>
-      <a href="https://github.com/kmr-rohit/mide/blob/main/LICENSE">License</a>
-    </nav>
+    <div class="head rise">
+      <div><p class="kicker">Numbers</p><h2 class="pixel" id="numbers-h">Fast where<br>you feel it.</h2></div>
+      <p class="sub">Measured on a real build, not estimated. Every figure links to the raw data, so you can check it or run it yourself.</p>
+    </div>
+    <div class="stats rise">
+      <div class="stat"><b data-count="4.6">4.6<small>ms</small></b><span>of work per keystroke</span><a class="verify" href="https://github.com/kmr-rohit/mide/blob/main/site-src/data/app-perf.json">verify → app-perf.json</a></div>
+      <div class="stat"><b data-count="65">65<small>ms</small></b><span>to open 1,000,000 lines</span><a class="verify" href="https://github.com/kmr-rohit/mide/blob/main/site-src/data/bench.json">verify → bench.json</a></div>
+      <div class="stat"><b data-count="0.6">0.6<small>%</small></b><span>CPU when idle</span><a class="verify" href="https://github.com/kmr-rohit/mide/blob/main/site-src/data/app-perf.json">verify → app-perf.json</a></div>
+      <div class="stat"><b data-count="12">12<small>ms</small></b><span>to jump to line 100,000, with syntax colors</span><a class="verify" href="https://github.com/kmr-rohit/mide/blob/main/site-src/data/bench.json">verify → bench.json</a></div>
+      <div class="stat"><b data-count="3.7">3.7<small>ms</small></b><span>of work per frame while scrolling</span><a class="verify" href="https://github.com/kmr-rohit/mide/blob/main/site-src/data/app-perf.json">verify → app-perf.json</a></div>
+      <div class="stat"><b data-count="3.5">3.5<small>ms</small></b><span>to search 100,000 file names per keystroke</span><a class="verify" href="https://github.com/kmr-rohit/mide/blob/main/site-src/data/bench.json">verify → bench.json</a></div>
+      <div class="stat wide"><p class="kicker">Run it yourself</p><pre class="cmd" style="padding:12px 0 0"><span class="p">$ </span>scripts/perf.sh --json</pre><a class="verify" href="performance.html">every benchmark → performance</a></div>
+    </div>
+    <p class="machine">// medians · Apple M5 Pro, 48 GB, macOS 26.7.3 · 2026-11-23</p>
+  </div>
+</section>
+
+<section id="loop" aria-labelledby="loop-h">
+  <div class="wrap">
+    <div class="head rise">
+      <div><p class="kicker">The loop</p><h2 class="pixel" id="loop-h">The part of the job<br>you repeat all day.</h2></div>
+      <p class="sub">Five moves, one window, no app switching. Scroll through them.</p>
+    </div>
+    <div class="loop">
+      <ol class="steps">
+        <li class="step" data-i="0"><span class="n">01 / 05</span><h3>Find<kbd>⌘F</kbd></h3><p>Regular expressions, whole words and case, with a live match count. Large files are searched on every core, off the interface thread.</p><img src="assets/shot-find.png" alt="The find bar over a Rust file, showing match 1 of 11." loading="lazy"></li>
+        <li class="step" data-i="1"><span class="n">02 / 05</span><h3>Command<kbd>⇧⌘P</kbd></h3><p>Type a few letters and the command is there, with its shortcut beside it so you learn it as you go.</p><img src="assets/shot-palette.png" alt="The command palette listing commands and their shortcuts." loading="lazy"></li>
+        <li class="step" data-i="2"><span class="n">03 / 05</span><h3>Fix<kbd>F12</kbd></h3><p>Language servers underline errors, complete as you type, find references and rename across the folder.</p><img src="assets/shot-lsp.png" alt="A syntax error underlined in red, with the message in the status bar." loading="lazy"></li>
+        <li class="step" data-i="3"><span class="n">04 / 05</span><h3>Commit<kbd>⌃⇧G</kbd></h3><p>A commit graph, side-by-side diffs, line-by-line staging, rebase and conflict resolution.</p><img src="assets/shot-git.png" alt="The git window with the commit graph and side-by-side diffs." loading="lazy"></li>
+        <li class="step" data-i="4"><span class="n">05 / 05</span><h3>Run<kbd>⌘⇧T</kbd></h3><p>Real terminal sessions for your shell, Claude Code, Copilot or vim. Dock them anywhere, split them, ⌘-click a path to open it.</p><img src="assets/shot-terminal.png" alt="A terminal docked to the right of the editor." loading="lazy"></li>
+      </ol>
+      <div class="stage" aria-hidden="true">
+        <div class="frame">
+          <div class="bar"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span id="stage-label">find</span></div>
+          <div class="shots">
+            <img class="on" src="assets/shot-find.png" alt="">
+            <img src="assets/shot-palette.png" alt="">
+            <img src="assets/shot-lsp.png" alt="">
+            <img src="assets/shot-git.png" alt="">
+            <img src="assets/shot-terminal.png" alt="">
+          </div>
+        </div>
+        <div class="progress"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="why" aria-labelledby="why-h">
+  <div class="wrap">
+    <div class="head rise">
+      <div><p class="kicker">Why another editor</p><h2 class="pixel" id="why-h">Minimal, and<br>complete.</h2></div>
+      <p class="sub">The speed of a small editor, with the tools you would otherwise switch apps for.</p>
+    </div>
+    <div class="compare rise">
+      <div class="card"><h3>Sublime Text</h3><p><b>Minimal, but incomplete.</b>Fast and calm, with no built-in git and no real terminal.</p></div>
+      <div class="card"><h3>VS Code</h3><p><b>Complete, but overwhelming.</b>Extensions, panels, settings and a web runtime underneath.</p></div>
+      <div class="card us"><h3>mide</h3><p><b>What you need to build things.</b>A native, GPU-drawn editor with git, terminals and agent CLIs in one window.</p></div>
+    </div>
+    <div class="ls rise" style="margin-top:16px" aria-label="Also included">
+      <div><b>✓</b><i>native</i> drawn on the GPU, no web view</div>
+      <div><b>✓</b><i>keyboard first</i> familiar shortcuts, your own keymap</div>
+      <div><b>✓</b><i>split panes</i> two files or two terminals</div>
+      <div><b>✓</b><i>long lines</i> soft wrap, folding, zoom, minimap</div>
+      <div><b>✓</b><i>language servers</i> completion, rename, problems</div>
+      <div><b>✓</b><i>light &amp; dark</i> follows your Mac, terminal too</div>
+      <div><b>✓</b><i>plain config</i> TOML you can read and share</div>
+      <div><b>✓</b><i>open source</i> MIT licensed</div>
+    </div>
+  </div>
+</section>
+
+<section class="closing" aria-labelledby="end-h">
+  <div class="wrap rise">
+    <img src="assets/icon-128.png" alt="" width="72" height="72">
+    <h2 id="end-h">Install in<br>a minute.</h2>
+    <div class="install" style="margin-top:36px">
+      <div class="tabs"><button aria-selected="true" tabindex="-1">curl</button><button class="copy" type="button" data-copy>Copy</button></div>
+      <pre class="cmd"><span class="p">$ </span><span data-text>curl -fsSL https://raw.githubusercontent.com/kmr-rohit/mide/main/scripts/install.sh | sh</span></pre>
+    </div>
+    <p class="fine">Downloads the latest release, checks its checksum and adds the <code>mide</code> command.</p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="legal">mide is open source under the MIT license. It is an independent project, not affiliated with Sublime HQ, Microsoft, Zed, GitHub or Anthropic.</p>
+    <ul>
+      <li><a href="install.html">Install</a></li>
+      <li><a href="configuration.html">Configuration</a></li>
+      <li><a href="architecture.html">Architecture</a></li>
+      <li><a href="https://github.com/kmr-rohit/mide">GitHub</a></li>
+      <li><a href="https://github.com/kmr-rohit/mide/blob/main/LICENSE">MIT license</a></li>
+    </ul>
+    <ul class="ask" aria-label="Ask an assistant about mide">
+      <li>Ask about mide:</li>
+      <li><a href="https://claude.ai/new?q=Tell%20me%20about%20mide%2C%20the%20native%20macOS%20code%20editor%20at%20https%3A%2F%2Fkmr-rohit.github.io%2Fmide">Claude</a></li>
+      <li><a href="https://chatgpt.com/?q=Tell%20me%20about%20mide%2C%20the%20native%20macOS%20code%20editor%20at%20https%3A%2F%2Fkmr-rohit.github.io%2Fmide">ChatGPT</a></li>
+      <li><a href="https://www.perplexity.ai/search?q=Tell%20me%20about%20mide%2C%20the%20native%20macOS%20code%20editor%20at%20https%3A%2F%2Fkmr-rohit.github.io%2Fmide">Perplexity</a></li>
+    </ul>
   </div>
 </footer>
-<script src="assets/site.js" defer></script>
+
+<script src="assets/home.js" defer></script>
 </body>
 </html>
